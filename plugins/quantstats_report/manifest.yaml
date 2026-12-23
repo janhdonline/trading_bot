@@ -1,0 +1,7 @@
+module_id: quantstats_report
+type: plugin
+why_it_exists: Computes drawdown, Sharpe, win-rate, and R:R analytics via quantstats>=0.0.83
+inputs: [trade_journal]
+outputs: [metrics_summary]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_quantstats_report.py -q"

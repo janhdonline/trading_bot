@@ -1,0 +1,19 @@
+services:
+  quant-os:
+    build: .
+    container_name: quant-os-v25
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./shared_state:/app/shared_state
+      - ./config:/app/config
+      - ./logs:/app/logs
+    networks:
+      - quant-net
+
+networks:
+  quant-net:
+    driver: bridge

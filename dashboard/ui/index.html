@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApexQuantLab v2.5 — Modular Quant OS</title>
+  <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17; --card: #131a26; --border: #232d3f;
+      --text: #e5e7eb; --muted: #9ca3af; --accent: #3b82f6;
+      --green: #22c55e; --red: #ef4444; --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--card); gap: 10px; }
+    .brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .pill { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--border); }
+    .pill.demo { color: var(--green); border-color: #166534; }
+    nav { display: flex; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    nav button { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+    nav button.active { background: #1e293b; color: var(--text); border-color: var(--border); font-weight: 600; }
+    main { padding: 18px 20px; max-width: 1400px; margin: 0 auto; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .card h2 { font-size: 15px; margin-bottom: 12px; color: #f3f4f6; }
+    #chart-box { width: 100%; height: 380px; }
+    .verdict { font-size: 18px; font-weight: 800; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; text-align: center; }
+    .verdict.wait { background: #292524; color: var(--amber); border: 1px solid #78350f; }
+    .verdict.buy { background: #052e16; color: var(--green); border: 1px solid #166534; }
+    .verdict.trap { background: #450a0a; color: var(--red); border: 1px solid #991b1b; }
+    .bar-row { margin-bottom: 8px; font-size: 12px; }
+    .bar-track { height: 6px; background: #1f2937; border-radius: 4px; overflow: hidden; margin-top: 3px; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    button.btn { border: none; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; background: var(--accent); }
+    button.btn.green { background: #16a34a; }
+    button.btn.red { background: #dc2626; }
+    button.btn.gray { background: #334155; }
+    input, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: #0f172a; color: var(--text); margin-bottom: 10px; font-size: 13px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .list-item { padding: 10px; border-bottom: 1px solid var(--border); font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .status-msg { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>ApexQuantLab v2.5</span>
+      <span class="pill demo">DEMO ONLY</span>
+      <span id="kill-pill" class="pill">KILL-SWITCH: ACTIVE</span>
+      <span id="ai-pill" class="pill">AI: UNCONFIGURED_SAFE_HOLD</span>
+    </div>
+    <div style="font-size:12px;color:var(--muted)" id="live-ticker">BTC/USDT</div>
+  </header>
+
+  <nav>
+    <button class="active" data-tab="hub">Decision Hub</button>
+    <button data-tab="news">News &amp; Macro Pulse</button>
+    <button data-tab="plugins">Plugin Store</button>
+    <button data-tab="settings">Integrations &amp; API Center</button>
+    <button data-tab="journal">Knowledge Journal &amp; QuantStats</button>
+  </nav>
+
+  <main>
+    <section id="tab-hub" class="tab active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Market Structure Chart (Lightweight Charts v5)</h2>
+          <div id="chart-box"></div>
+        </div>
+        <div class="card">
+          <h2>Trade Decision Dossier</h2>
+          <div id="verdict-badge" class="verdict wait">WAIT — NO CLEAR EDGE</div>
+          <div id="dossier-summary" style="font-size:13px;color:var(--muted);margin-bottom:12px;"></div>
+          <div id="score-bars"></div>
+          <div class="btn-row">
+            <button class="btn" id="btn-analyze">Deep Analyze Now</button>
+            <button class="btn green" id="btn-approve">Execute Demo Trade (Co-Pilot)</button>
+            <button class="btn gray" id="btn-reject">Reject &amp; Shadow Track</button>
+          </div>
+          <div class="btn-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+            <button class="btn red" id="btn-kill-soft">Kill-Switch SOFT</button>
+            <button class="btn red" id="btn-kill-hard">Kill-Switch HARD</button>
+            <input id="resume-input" placeholder="Type RESUME to clear" style="width:160px;margin:0;" />
+            <button class="btn gray" id="btn-resume">Resume</button>
+          </div>
+          <div class="status-msg" id="hub-status"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-news" class="tab">
+      <div class="card">
+        <h2>News &amp; Macro Pulse (Sanitized RSS)</h2>
+        <div id="news-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-plugins" class="tab">
+      <div class="card">
+        <h2>Plugin Store (Circuit-Breaker Isolated)</h2>
+        <div id="plugins-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab">
+      <div class="card" style="max-width:600px;">
+        <h2>Integrations &amp; API Center (Fernet Encrypted)</h2>
+        <label>Provider Preset</label>
+        <select id="llm-provider">
+          <option value="openrouter">OpenRouter</option>
+          <option value="openai">OpenAI</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="groq">Groq</option>
+          <option value="custom">Custom</option>
+        </select>
+        <label>Base URL</label>
+        <input id="llm-base-url" value="https://openrouter.ai/api/v1" />
+        <label>API Key (Masked on GET)</label>
+        <input id="llm-api-key" type="password" placeholder="sk-..." />
+        <div class="btn-row">
+          <button class="btn" id="btn-save-llm">Save &amp; Hot-Reload</button>
+          <button class="btn gray" id="btn-test-llm">Test Connection</button>
+        </div>
+        <div class="status-msg" id="llm-status"></div>
+      </div>
+    </section>
+
+    <section id="tab-journal" class="tab">
+      <div class="card">
+        <h2>Knowledge Journal &amp; QuantStats Lab</h2>
+        <div id="qs-metrics" style="margin-bottom:12px;font-size:13px;"></div>
+        <div id="journal-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const headersJson = { 'Content-Type': 'application/json', 'X-Requested-With': 'quant-ui' };
+    let chart, candleSeries;
+
+    document.querySelectorAll('nav button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    const PRESETS = {
+      openrouter: 'https://openrouter.ai/api/v1',
+      openai: 'https://api.openai.com/v1',
+      deepseek: 'https://api.deepseek.com/v1',
+      groq: 'https://api.groq.com/openai/v1',
+      custom: '',
+    };
+    document.getElementById('llm-provider').addEventListener('change', (e) => {
+      const url = PRESETS[e.target.value];
+      if (url !== undefined) document.getElementById('llm-base-url').value = url;
+    });
+
+    function renderChart(candles, dossier) {
+      const box = document.getElementById('chart-box');
+      if (typeof LightweightCharts === 'undefined') {
+        const w = box.clientWidth || 680, h = 380, pad = 20;
+        const lows = candles.map(c => c.low), highs = candles.map(c => c.high);
+        const minP = Math.min(...lows), maxP = Math.max(...highs) || 1;
+        const span = (maxP - minP) || 1;
+        const step = (w - pad * 2) / Math.max(1, candles.length);
+        const barsSvg = candles.map((c, i) => {
+          const x = pad + i * step + step * 0.25;
+          const bw = Math.max(2, step * 0.5);
+          const yH = h - pad - ((c.high - minP) / span) * (h - pad * 2);
+          const yL = h - pad - ((c.low - minP) / span) * (h - pad * 2);
+          const yO = h - pad - ((c.open - minP) / span) * (h - pad * 2);
+          const yC = h - pad - ((c.close - minP) / span) * (h - pad * 2);
+          const col = c.close >= c.open ? '#22c55e' : '#ef4444';
+          return `<line x1="${x+bw/2}" y1="${yH}" x2="${x+bw/2}" y2="${yL}" stroke="${col}" stroke-width="1"/>` +
+                 `<rect x="${x}" y="${Math.min(yO,yC)}" width="${bw}" height="${Math.max(2,Math.abs(yC-yO))}" fill="${col}"/>`;
+        }).join('');
+        box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">${barsSvg}</svg>`;
+        return;
+      }
+      if (!chart) {
+        chart = LightweightCharts.createChart(box, {
+          layout: { background: { color: '#131a26' }, textColor: '#9ca3af' },
+          grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
+          width: box.clientWidth,
+          height: 380,
+        });
+        candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
+          upColor: '#22c55e', downColor: '#ef4444', borderVisible: false,
+          wickUpColor: '#22c55e', wickDownColor: '#ef4444',
+        });
+      }
+      const data = candles.map(c => ({
+        time: Math.floor(c.timestamp / 1000),
+        open: c.open, high: c.high, low: c.low, close: c.close,
+      }));
+      candleSeries.setData(data);
+      if (data.length && typeof LightweightCharts.createSeriesMarkers === 'function') {
+        LightweightCharts.createSeriesMarkers(candleSeries, [{
+          time: data[data.length - 1].time,
+          position: 'aboveBar',
+          color: '#3b82f6',
+          shape: 'arrowDown',
+          text: dossier.verdict || 'WAIT',
+        }]);
+      }
+    }
+
+    async function refreshState() {
+      const res = await fetch('/api/state', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const st = await res.json();
+      document.getElementById('kill-pill').textContent = 'KILL-SWITCH: ' + st.kill_switch;
+      document.getElementById('ai-pill').textContent = 'AI: ' + st.ai_status;
+
+      const d = st.dossier;
+      const badge = document.getElementById('verdict-badge');
+      badge.textContent = d.verdict;
+      badge.className = 'verdict ' + (d.verdict.includes('A+') ? 'buy' : d.verdict.includes('TRAP') ? 'trap' : 'wait');
+      document.getElementById('dossier-summary').textContent = d.summary || '';
+
+      const barsEl = document.getElementById('score-bars');
+      barsEl.innerHTML = Object.entries(d.score_bars || {}).map(([k, v]) =>
+        `<div class="bar-row"><div>${k}: ${v}%</div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, v)}%"></div></div></div>`
+      ).join('');
+
+      renderChart(st.candles || [], d);
+
+      document.getElementById('news-list').innerHTML = (st.news || []).map(n =>
+        `<div class="list-item"><span>[${n.source}] ${n.title}</span><span class="pill">${n.tag}</span></div>`
+      ).join('');
+
+      document.getElementById('plugins-list').innerHTML = (st.plugins || []).map(p =>
+        `<div class="list-item"><div><strong>${p.module_id}</strong><div style="color:var(--muted);font-size:12px;">${p.why_it_exists}</div></div><button class="btn ${p.enabled ? 'green' : 'gray'}" onclick="togglePlugin('${p.module_id}')">${p.enabled ? 'ON' : 'OFF'}</button></div>`
+      ).join('');
+
+      document.getElementById('journal-list').innerHTML = (st.journal || []).map(j =>
+        `<div class="list-item"><span>${j.symbol} — ${j.verdict} (${j.status})</span><span>${j.summary}</span></div>`
+      ).join('') || '<div style="color:var(--muted);font-size:13px;">No journal entries yet.</div>';
+    }
+
+    async function togglePlugin(id) {
+      await fetch('/api/plugins/' + id + '/toggle', { method: 'POST', headers: headersJson });
+      await refreshState();
+    }
+
+    document.getElementById('btn-analyze').onclick = async () => {
+      const r = await fetch('/api/analyze', { method: 'POST', headers: headersJson, body: JSON.stringify({ symbol: 'BTC/USDT' }) });
+      const data = await r.json();
+      document.getElementById('hub-status').textContent = 'Analyzed: ' + data.dossier.verdict;
+      await refreshState();
+    };
+    document.getElementById('btn-approve').onclick = async () => {
+      const r = await fetch('/api/decision/approve', { method: 'POST', headers: headersJson, body: '{}' });
+      document.getElementById('hub-status').textContent = r.ok ? 'Demo trade logged!' : 'Vetoed by RiskEngine';
+      await refreshState();
+    };
+    document.getElementById('btn-reject').onclick = async () => {
+      await fetch('/api/decision/reject', { method: 'POST', headers: headersJson, body: '{}' });
+      document.getElementById('hub-status').textContent = 'Logged to Shadow Tracker';
+      await refreshState();
+    };
+    document.getElementById('btn-kill-soft').onclick = async () => {
+      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'SOFT' }) });
+      await refreshState();
+    };
+    document.getElementById('btn-kill-hard').onclick = async () => {
+      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'HARD' }) });
+      await refreshState();
+    };
+    document.getElementById('btn-resume').onclick = async () => {
+      const conf = document.getElementById('resume-input').value;
+      const r = await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'RESUME', confirmation: conf }) });
+      document.getElementById('hub-status').textContent = r.ok ? 'Kill-switch cleared' : 'Type exact RESUME';
+      await refreshState();
+    };
+    document.getElementById('btn-save-llm').onclick = async () => {
+      const payload = {
+        provider: document.getElementById('llm-provider').value,
+        base_url: document.getElementById('llm-base-url').value,
+        api_key: document.getElementById('llm-api-key').value,
+      };
+      const r = await fetch('/api/settings/llm', { method: 'POST', headers: headersJson, body: JSON.stringify(payload) });
+      const d = await r.json();
+      document.getElementById('llm-status').textContent = 'Saved encrypted key: ' + (d.api_key || 'none') + ' (' + d.status + ')';
+      await refreshState();
+    };
+    document.getElementById('btn-test-llm').onclick = async () => {
+      const r = await fetch('/api/settings/llm/test', { method: 'POST', headers: headersJson });
+      const d = await r.json();
+      document.getElementById('llm-status').textContent = d.ok ? 'Connected (' + d.latency_ms + 'ms)' : (d.error || d.status);
+    };
+
+    refreshState();
+  </script>
+</body>
+</html>
