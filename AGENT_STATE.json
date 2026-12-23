@@ -1,8 +1,8 @@
 {
-  "version": "2.5.0",
-  "current_sprint": "C",
-  "current_layer": "L5",
+  "version": "2.6.0",
+  "current_sprint": "v2.6",
+  "current_layer": "L6",
   "status": "complete",
-  "completed_layers": ["L1", "L2", "L3", "L4", "L5"],
-  "last_updated": "2026-12-23T21:19:00Z"
+  "completed_layers": ["L1", "L2", "L3", "L4", "L5", "v2.6"],
+  "last_updated": "2026-12-23T21:25:30Z"
 }

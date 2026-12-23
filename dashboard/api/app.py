@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import secrets
@@ -14,13 +15,18 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
 
+from connectors.exchanges.bybit_demo import BybitDemoExchange
+from connectors.integrations_store import IntegrationSettings, IntegrationsStore
 from connectors.llm.universal_llm import LLMSettings, UniversalLLMClient
+from connectors.social.telegram_sync import TelegramSync
 from core.registry import ModuleRegistry
 from core.risk_engine import RiskEngine
-from core.schemas import MarketSnapshot, OHLCVBar, TradeDossier
+from core.schemas import MarketSnapshot, TradeDossier
+from dashboard.api.sync_worker import SUPPORTED_PAIRS, LiveSyncWorker
 from intelligence.ai_council import AICouncil
 from intelligence.fact_builder import FactBuilder
 from intelligence.knowledge_base import KnowledgeBase
+from plugins.backtest_engine.adapter import run_backtest
 from plugins.derivatives_radar.adapter import DerivativesRadarPlugin
 from plugins.macro_regime.adapter import MacroRegimePlugin
 from plugins.market_structure.adapter import MarketStructurePlugin
@@ -29,22 +35,6 @@ from plugins.ta_indicators.adapter import TAIndicatorsPlugin
 
 security = HTTPBasic(auto_error=False)
 _FAILED_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
-
-
-def _demo_bars(n: int = 60, start_price: float = 94500.0) -> list[OHLCVBar]:
-    now_ms = int(time.time() * 1000)
-    bars: list[OHLCVBar] = []
-    p = start_price
-    for i in range(n):
-        ts = now_ms - (n - i) * 3600_000
-        delta = ((i % 5) - 2) * 85.0 + 40.0
-        o = p
-        c = max(1000.0, p + delta)
-        h = max(o, c) + 120.0
-        lo = min(o, c) - 110.0
-        bars.append(OHLCVBar(timestamp=ts, open=o, high=h, low=lo, close=c, volume=150.0 + i * 3))
-        p = c
-    return bars
 
 
 class AnalyzeRequest(BaseModel):
@@ -71,41 +61,48 @@ class LLMConfigRequest(BaseModel):
     judge_model: str = "openai/gpt-4o-mini"
 
 
+class IntegrationsConfigRequest(BaseModel):
+    exchange_provider: str = "bybit_demo"
+    bybit_api_key: str = ""
+    bybit_api_secret: str = ""
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = "BTC/USDT"
+    equity_usd: float = 10000.0
+
+
 def create_app(
     db_path: str | Path | None = None,
     llm_cfg_path: str | Path = "shared_state/llm_config_enc.json",
+    integrations_cfg_path: str | Path = "shared_state/integrations_enc.json",
 ) -> FastAPI:
-    app = FastAPI(title="Agent-Native Modular Quant OS v2.5", version="2.5.0")
+    app = FastAPI(title="Agent-Native Modular Quant OS v2.6", version="2.6.0")
     resolved_db = db_path or os.environ.get("QUANT_DB_PATH", "shared_state/quant.db")
 
     risk_engine = RiskEngine()
     registry = ModuleRegistry()
     kb = KnowledgeBase(db_path=resolved_db)
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
+    integrations = IntegrationsStore(config_path=integrations_cfg_path)
+    sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
     fact_builder = FactBuilder(knowledge_base=kb)
     council = AICouncil(llm_client=llm_client, risk_engine=risk_engine)
 
-    bars = _demo_bars()
+    bars_btc = sync_worker.bars_by_symbol["BTC/USDT"]
     state: dict[str, Any] = {
         "symbol": "BTC/USDT",
-        "bars": bars,
-        "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars[-1].close),
+        "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
         "latest_regime": "RANGE",
-        "news": [
-            {
-                "source": "coindesk",
-                "title": "Bitcoin holds key support near range mid",
-                "tag": "NEUTRAL",
-            },
-            {"source": "decrypt", "title": "Spot ETF net inflows steady this week", "tag": "BULL"},
-        ],
     }
 
     def _session_token() -> str:
         pwd = os.environ.get("DASHBOARD_PASSWORD", "")
-        return secrets.token_hex(0) if not pwd else __import__("hashlib").sha256(
-            f"quant-session:{pwd}".encode("utf-8")
-        ).hexdigest()
+        if not pwd:
+            return ""
+        return hashlib.sha256(f"quant-session:{pwd}".encode("utf-8")).hexdigest()
 
     def require_auth(
         request: Request,
@@ -162,28 +159,33 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "version": "2.5.0", "mode": "demo_only"}
+        return {"ok": True, "version": "2.6.0", "mode": "demo_only"}
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_user: str = Depends(require_auth)) -> HTMLResponse:
         ui_path = Path("dashboard/ui/index.html")
         resp = HTMLResponse(ui_path.read_text(encoding="utf-8"))
-        resp.set_cookie(
-            "quant_session",
-            _session_token(),
-            httponly=True,
-            samesite="lax",
-        )
+        resp.set_cookie("quant_session", _session_token(), httponly=True, samesite="lax")
         return resp
 
     @app.get("/api/state")
-    async def get_state(_user: str = Depends(require_auth)) -> dict[str, Any]:
+    async def get_state(
+        symbol: str | None = None,
+        _user: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
+        state["symbol"] = sym
+        candles = sync_worker.bars_by_symbol[sym]
         dossier: TradeDossier = state["latest_dossier"]
+        rows = kb.list_journal(100)
+        rets = [float(r["outcome_24h_pct"]) for r in rows if r["outcome_24h_pct"] is not None]
         return {
-            "symbol": state["symbol"],
+            "symbol": sym,
+            "supported_pairs": SUPPORTED_PAIRS,
+            "sync_source": sync_worker.sync_source,
             "kill_switch": risk_engine.kill_switch_state,
             "ai_status": llm_client.status,
-            "candles": [b.model_dump() for b in state["bars"]],
+            "candles": [b.model_dump() for b in candles],
             "dossier": dossier.model_dump(mode="json"),
             "plugins": [
                 {
@@ -194,20 +196,32 @@ def create_app(
                 }
                 for p in registry.list_plugins()
             ],
-            "news": state["news"],
-            "journal": kb.list_journal(30),
+            "news": sync_worker.news,
+            "journal": rows[:30],
+            "quantstats": compute_performance_report(rets),
+            "integrations": integrations.get_masked(),
         }
+
+    @app.post("/api/sync")
+    async def trigger_sync(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        return await sync_worker.sync_once(state["symbol"])
 
     @app.get("/api/stream")
     async def stream(_user: str = Depends(require_auth)) -> StreamingResponse:
         async def event_gen():
             for _ in range(3):
+                sym = state["symbol"]
+                bars_now = sync_worker.bars_by_symbol[sym]
                 payload = json.dumps(
                     {
-                        "symbol": state["symbol"],
-                        "price": state["bars"][-1].close,
+                        "symbol": sym,
+                        "price": bars_now[-1].close if bars_now else 0.0,
                         "verdict": state["latest_dossier"].verdict,
                         "kill_switch": risk_engine.kill_switch_state,
+                        "sync_source": sync_worker.sync_source,
                     }
                 )
                 yield f"data: {payload}\n\n"
@@ -221,15 +235,16 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        bars_now = state["bars"]
+        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        bars_now = sync_worker.bars_by_symbol[sym]
         last = bars_now[-1].close
         snap = MarketSnapshot(
-            symbol=req.symbol,
+            symbol=sym,
             price=last,
-            bid=last - 5.0,
-            ask=last + 5.0,
-            spread_pct=0.0001,
-            funding_rate=0.0001,
+            bid=last * 0.9999,
+            ask=last * 1.0001,
+            spread_pct=0.0002,
+            funding_rate=sync_worker.funding_by_symbol.get(sym, 0.0001),
             ohlcv=bars_now,
         )
         enabled_map = {p.module_id: p for p in registry.list_plugins() if p.enabled}
@@ -241,12 +256,21 @@ def create_app(
         ]
         active_plugins = [(p, t) for p, t in all_plugins if p.module_id in enabled_map]
         fact = await fact_builder.build(
-            snap, active_plugins, raw_headlines=[n["title"] for n in state["news"]]
+            snap, active_plugins, raw_headlines=[n["title"] for n in sync_worker.news]
         )
         dossier = await council.evaluate(fact, equity_usd=req.equity_usd)
-        state["symbol"] = req.symbol
+        state["symbol"] = sym
         state["latest_regime"] = fact.regime
         state["latest_dossier"] = dossier
+
+        if dossier.verdict == "A+ BUY ZONE" and integrations.settings.telegram_bot_token:
+            tg = TelegramSync(
+                integrations.settings.telegram_bot_token,
+                integrations.settings.telegram_chat_id,
+            )
+            await tg.send_alert(
+                f"<b>A+ BUY ZONE</b> {sym} @ {dossier.entry_price} | R:R {dossier.rr_ratio}"
+            )
         return {"dossier": dossier.model_dump(mode="json"), "regime": fact.regime}
 
     @app.post("/api/decision/approve")
@@ -314,7 +338,7 @@ def create_app(
             if req.api_key and "••••" not in req.api_key
             else llm_client.settings.api_key
         )
-        saved = llm_client.save_and_reload(
+        return llm_client.save_and_reload(
             LLMSettings(
                 provider=req.provider,
                 base_url=req.base_url,
@@ -325,7 +349,6 @@ def create_app(
                 judge_model=req.judge_model,
             )
         )
-        return saved
 
     @app.post("/api/settings/llm/test")
     async def test_llm_settings(
@@ -333,6 +356,69 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         return await llm_client.test_connection()
+
+    @app.get("/api/settings/integrations")
+    async def get_integrations(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        return integrations.get_masked()
+
+    @app.post("/api/settings/integrations")
+    async def save_integrations(
+        req: IntegrationsConfigRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        cur = integrations.settings
+        b_key = (
+            req.bybit_api_key
+            if req.bybit_api_key and "••••" not in req.bybit_api_key
+            else cur.bybit_api_key
+        )
+        b_sec = (
+            req.bybit_api_secret
+            if req.bybit_api_secret and "••••" not in req.bybit_api_secret
+            else cur.bybit_api_secret
+        )
+        tg_tok = (
+            req.telegram_bot_token
+            if req.telegram_bot_token and "••••" not in req.telegram_bot_token
+            else cur.telegram_bot_token
+        )
+        return integrations.save_and_reload(
+            IntegrationSettings(
+                exchange_provider=req.exchange_provider,
+                bybit_api_key=b_key,
+                bybit_api_secret=b_sec,
+                telegram_bot_token=tg_tok,
+                telegram_chat_id=req.telegram_chat_id or cur.telegram_chat_id,
+            )
+        )
+
+    @app.post("/api/settings/exchange/test")
+    async def test_exchange(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        s = integrations.settings
+        return await BybitDemoExchange(s.bybit_api_key, s.bybit_api_secret).test_connection()
+
+    @app.post("/api/settings/telegram/test")
+    async def test_telegram(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        s = integrations.settings
+        return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
+            "ApexQuantLab v2.6 Test Alert (Demo Only)"
+        )
+
+    @app.post("/api/backtest")
+    async def run_backtest_endpoint(
+        req: BacktestRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        return await run_backtest(sym, sync_worker.bars_by_symbol[sym], equity_usd=req.equity_usd)
 
     @app.get("/api/quantstats")
     async def quantstats_summary(_user: str = Depends(require_auth)) -> dict[str, Any]:

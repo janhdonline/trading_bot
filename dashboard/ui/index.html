@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ApexQuantLab v2.5 — Modular Quant OS</title>
+  <title>ApexQuantLab v2.6 — Modular Quant OS</title>
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -14,7 +14,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
     header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--card); gap: 10px; }
-    .brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .brand { font-weight: 700; font-size: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .pill { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--border); }
     .pill.demo { color: var(--green); border-color: #166534; }
     nav { display: flex; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--border); overflow-x: auto; }
@@ -24,6 +24,7 @@
     .tab { display: none; }
     .tab.active { display: block; }
     .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
     @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .card h2 { font-size: 15px; margin-bottom: 12px; color: #f3f4f6; }
@@ -44,17 +45,29 @@
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .list-item { padding: 10px; border-bottom: 1px solid var(--border); font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .status-msg { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .kpi .lbl { font-size: 11px; color: var(--muted); }
+    .kpi .val { font-size: 17px; font-weight: 700; margin-top: 2px; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span>ApexQuantLab v2.5</span>
+      <span>ApexQuantLab v2.6</span>
       <span class="pill demo">DEMO ONLY</span>
       <span id="kill-pill" class="pill">KILL-SWITCH: ACTIVE</span>
       <span id="ai-pill" class="pill">AI: UNCONFIGURED_SAFE_HOLD</span>
+      <span id="sync-pill" class="pill">SYNC: demo_offline_fallback</span>
     </div>
-    <div style="font-size:12px;color:var(--muted)" id="live-ticker">BTC/USDT</div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <select id="pair-select" style="width:130px;margin:0;">
+        <option value="BTC/USDT">BTC/USDT</option>
+        <option value="ETH/USDT">ETH/USDT</option>
+        <option value="SOL/USDT">SOL/USDT</option>
+      </select>
+      <button class="btn gray" id="btn-sync" style="padding:7px 10px;">Sync</button>
+    </div>
   </header>
 
   <nav>
@@ -108,32 +121,56 @@
     </section>
 
     <section id="tab-settings" class="tab">
-      <div class="card" style="max-width:600px;">
-        <h2>Integrations &amp; API Center (Fernet Encrypted)</h2>
-        <label>Provider Preset</label>
-        <select id="llm-provider">
-          <option value="openrouter">OpenRouter</option>
-          <option value="openai">OpenAI</option>
-          <option value="deepseek">DeepSeek</option>
-          <option value="groq">Groq</option>
-          <option value="custom">Custom</option>
-        </select>
-        <label>Base URL</label>
-        <input id="llm-base-url" value="https://openrouter.ai/api/v1" />
-        <label>API Key (Masked on GET)</label>
-        <input id="llm-api-key" type="password" placeholder="sk-..." />
-        <div class="btn-row">
-          <button class="btn" id="btn-save-llm">Save &amp; Hot-Reload</button>
-          <button class="btn gray" id="btn-test-llm">Test Connection</button>
+      <div class="grid-cards">
+        <div class="card">
+          <h2>AI Providers (Fernet Encrypted)</h2>
+          <label>Provider Preset</label>
+          <select id="llm-provider">
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="groq">Groq</option>
+            <option value="custom">Custom</option>
+          </select>
+          <label>Base URL</label>
+          <input id="llm-base-url" value="https://openrouter.ai/api/v1" />
+          <label>API Key (Masked on GET)</label>
+          <input id="llm-api-key" type="password" placeholder="sk-..." />
+          <div class="btn-row">
+            <button class="btn" id="btn-save-llm">Save &amp; Hot-Reload</button>
+            <button class="btn gray" id="btn-test-llm">Test Connection</button>
+          </div>
+          <div class="status-msg" id="llm-status"></div>
         </div>
-        <div class="status-msg" id="llm-status"></div>
+
+        <div class="card">
+          <h2>Exchange &amp; Telegram Sync (Fernet Encrypted)</h2>
+          <label>Bybit V5 Demo API Key</label>
+          <input id="bybit-key" type="password" placeholder="Bybit Demo Key" />
+          <label>Bybit V5 Demo Secret</label>
+          <input id="bybit-secret" type="password" placeholder="Bybit Demo Secret" />
+          <label>Telegram Bot Token</label>
+          <input id="tg-token" type="password" placeholder="123456:ABC..." />
+          <label>Telegram Chat ID</label>
+          <input id="tg-chat-id" placeholder="Chat ID" />
+          <div class="btn-row">
+            <button class="btn" id="btn-save-int">Save Integrations</button>
+            <button class="btn gray" id="btn-test-ex">Test Sync</button>
+            <button class="btn gray" id="btn-test-tg">Send Test Alert</button>
+          </div>
+          <div class="status-msg" id="int-status"></div>
+        </div>
       </div>
     </section>
 
     <section id="tab-journal" class="tab">
       <div class="card">
-        <h2>Knowledge Journal &amp; QuantStats Lab</h2>
-        <div id="qs-metrics" style="margin-bottom:12px;font-size:13px;"></div>
+        <h2>Knowledge Journal, Backtest Lab &amp; QuantStats</h2>
+        <div class="kpi-grid" id="qs-metrics"></div>
+        <div class="btn-row" style="margin-bottom:14px;">
+          <button class="btn" id="btn-backtest">Run Backtest (Selected Pair)</button>
+        </div>
+        <div class="status-msg" id="bt-status" style="margin-bottom:12px;"></div>
         <div id="journal-list"></div>
       </div>
     </section>
@@ -214,12 +251,15 @@
       }
     }
 
-    async function refreshState() {
-      const res = await fetch('/api/state', { credentials: 'same-origin' });
+    async function refreshState(symOverride) {
+      const q = symOverride ? ('?symbol=' + encodeURIComponent(symOverride)) : '';
+      const res = await fetch('/api/state' + q, { credentials: 'same-origin' });
       if (!res.ok) return;
       const st = await res.json();
+      document.getElementById('pair-select').value = st.symbol;
       document.getElementById('kill-pill').textContent = 'KILL-SWITCH: ' + st.kill_switch;
       document.getElementById('ai-pill').textContent = 'AI: ' + st.ai_status;
+      document.getElementById('sync-pill').textContent = 'SYNC: ' + st.sync_source;
 
       const d = st.dossier;
       const badge = document.getElementById('verdict-badge');
@@ -227,8 +267,7 @@
       badge.className = 'verdict ' + (d.verdict.includes('A+') ? 'buy' : d.verdict.includes('TRAP') ? 'trap' : 'wait');
       document.getElementById('dossier-summary').textContent = d.summary || '';
 
-      const barsEl = document.getElementById('score-bars');
-      barsEl.innerHTML = Object.entries(d.score_bars || {}).map(([k, v]) =>
+      document.getElementById('score-bars').innerHTML = Object.entries(d.score_bars || {}).map(([k, v]) =>
         `<div class="bar-row"><div>${k}: ${v}%</div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, v)}%"></div></div></div>`
       ).join('');
 
@@ -242,43 +281,60 @@
         `<div class="list-item"><div><strong>${p.module_id}</strong><div style="color:var(--muted);font-size:12px;">${p.why_it_exists}</div></div><button class="btn ${p.enabled ? 'green' : 'gray'}" onclick="togglePlugin('${p.module_id}')">${p.enabled ? 'ON' : 'OFF'}</button></div>`
       ).join('');
 
+      const qs = st.quantstats || {};
+      document.getElementById('qs-metrics').innerHTML = [
+        ['Total Trades', qs.total_trades ?? 0],
+        ['Win Rate', (qs.win_rate_pct ?? 0) + '%'],
+        ['Max Drawdown', (qs.max_drawdown_pct ?? 0) + '%'],
+        ['Sharpe', qs.sharpe ?? 0],
+        ['Cum Return', (qs.cumulative_return_pct ?? 0) + '%'],
+      ].map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join('');
+
       document.getElementById('journal-list').innerHTML = (st.journal || []).map(j =>
         `<div class="list-item"><span>${j.symbol} — ${j.verdict} (${j.status})</span><span>${j.summary}</span></div>`
       ).join('') || '<div style="color:var(--muted);font-size:13px;">No journal entries yet.</div>';
     }
 
     async function togglePlugin(id) {
-      await fetch('/api/plugins/' + id + '/toggle', { method: 'POST', headers: headersJson });
+      await fetch('/api/plugins/' + id + '/toggle', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       await refreshState();
     }
 
+    document.getElementById('pair-select').onchange = (e) => refreshState(e.target.value);
+    document.getElementById('btn-sync').onclick = async () => {
+      const r = await fetch('/api/sync', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
+      const d = await r.json();
+      document.getElementById('hub-status').textContent = 'Synced via ' + d.source;
+      await refreshState();
+    };
     document.getElementById('btn-analyze').onclick = async () => {
-      const r = await fetch('/api/analyze', { method: 'POST', headers: headersJson, body: JSON.stringify({ symbol: 'BTC/USDT' }) });
+      const sym = document.getElementById('pair-select').value;
+      const r = await fetch('/api/analyze', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ symbol: sym }) });
       const data = await r.json();
       document.getElementById('hub-status').textContent = 'Analyzed: ' + data.dossier.verdict;
       await refreshState();
     };
     document.getElementById('btn-approve').onclick = async () => {
-      const r = await fetch('/api/decision/approve', { method: 'POST', headers: headersJson, body: '{}' });
+      const r = await fetch('/api/decision/approve', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: '{}' });
       document.getElementById('hub-status').textContent = r.ok ? 'Demo trade logged!' : 'Vetoed by RiskEngine';
       await refreshState();
     };
     document.getElementById('btn-reject').onclick = async () => {
-      await fetch('/api/decision/reject', { method: 'POST', headers: headersJson, body: '{}' });
+      await fetch('/api/decision/reject', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: '{}' });
       document.getElementById('hub-status').textContent = 'Logged to Shadow Tracker';
       await refreshState();
     };
     document.getElementById('btn-kill-soft').onclick = async () => {
-      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'SOFT' }) });
+      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ action: 'SOFT' }) });
       await refreshState();
     };
     document.getElementById('btn-kill-hard').onclick = async () => {
-      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'HARD' }) });
+      await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ action: 'HARD' }) });
       await refreshState();
     };
     document.getElementById('btn-resume').onclick = async () => {
       const conf = document.getElementById('resume-input').value;
-      const r = await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, body: JSON.stringify({ action: 'RESUME', confirmation: conf }) });
+      const r = await fetch('/api/kill-switch', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ action: 'RESUME', confirmation: conf }) });
       document.getElementById('hub-status').textContent = r.ok ? 'Kill-switch cleared' : 'Type exact RESUME';
       await refreshState();
     };
@@ -288,15 +344,42 @@
         base_url: document.getElementById('llm-base-url').value,
         api_key: document.getElementById('llm-api-key').value,
       };
-      const r = await fetch('/api/settings/llm', { method: 'POST', headers: headersJson, body: JSON.stringify(payload) });
+      const r = await fetch('/api/settings/llm', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify(payload) });
       const d = await r.json();
       document.getElementById('llm-status').textContent = 'Saved encrypted key: ' + (d.api_key || 'none') + ' (' + d.status + ')';
       await refreshState();
     };
     document.getElementById('btn-test-llm').onclick = async () => {
-      const r = await fetch('/api/settings/llm/test', { method: 'POST', headers: headersJson });
+      const r = await fetch('/api/settings/llm/test', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       const d = await r.json();
       document.getElementById('llm-status').textContent = d.ok ? 'Connected (' + d.latency_ms + 'ms)' : (d.error || d.status);
+    };
+    document.getElementById('btn-save-int').onclick = async () => {
+      const payload = {
+        bybit_api_key: document.getElementById('bybit-key').value,
+        bybit_api_secret: document.getElementById('bybit-secret').value,
+        telegram_bot_token: document.getElementById('tg-token').value,
+        telegram_chat_id: document.getElementById('tg-chat-id').value,
+      };
+      const r = await fetch('/api/settings/integrations', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify(payload) });
+      const d = await r.json();
+      document.getElementById('int-status').textContent = 'Saved Bybit=' + (d.bybit_api_key || 'none') + ', TG=' + (d.telegram_bot_token || 'none');
+    };
+    document.getElementById('btn-test-ex').onclick = async () => {
+      const r = await fetch('/api/settings/exchange/test', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
+      const d = await r.json();
+      document.getElementById('int-status').textContent = d.ok ? 'Bybit Demo OK' : (d.error || 'Exchange offline');
+    };
+    document.getElementById('btn-test-tg').onclick = async () => {
+      const r = await fetch('/api/settings/telegram/test', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
+      const d = await r.json();
+      document.getElementById('int-status').textContent = d.ok ? 'Telegram Alert Sent' : (d.error || 'Telegram error');
+    };
+    document.getElementById('btn-backtest').onclick = async () => {
+      const sym = document.getElementById('pair-select').value;
+      const r = await fetch('/api/backtest', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ symbol: sym }) });
+      const d = await r.json();
+      document.getElementById('bt-status').textContent = `Backtest (${d.symbol}): ${d.trades_simulated} trades simulated | WinRate=${d.metrics.win_rate_pct}% | CumRet=${d.metrics.cumulative_return_pct}%`;
     };
 
     refreshState();

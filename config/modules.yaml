@@ -19,6 +19,10 @@ plugins:
     enabled: true
     weight: 0.0
     timeout_sec: 3.0
+  backtest_engine:
+    enabled: true
+    weight: 0.0
+    timeout_sec: 3.0
 connectors:
   exchanges:
     bybit_demo:

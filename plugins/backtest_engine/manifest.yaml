@@ -1,0 +1,7 @@
+module_id: backtest_engine
+type: plugin
+why_it_exists: Replays historical OHLCV bars through RiskEngine and starter plugins
+inputs: [OHLCVBar]
+outputs: [backtest_summary]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_backtest_engine.py -q"

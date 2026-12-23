@@ -102,6 +102,42 @@ class KnowledgeBase:
         wins = sum(1 for r in rows if float(r["outcome_24h_pct"]) > 0)
         return round((wins / len(rows)) * 100.0, 2), len(rows)
 
+    def evaluate_pending_outcomes(
+        self,
+        current_prices: dict[str, float],
+        now_utc: Any = None,
+    ) -> int:
+        """Score +1h, +6h, and +24h outcomes for pending journal records."""
+        from datetime import datetime, timezone
+
+        now = now_utc or datetime.now(timezone.utc)
+        updated = 0
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, symbol, entry_price, created_at,
+                       outcome_1h_pct, outcome_6h_pct, outcome_24h_pct
+                FROM trade_journal
+                WHERE outcome_24h_pct IS NULL
+                """
+            ).fetchall()
+
+        for r in rows:
+            price = current_prices.get(r["symbol"])
+            entry = float(r["entry_price"])
+            if not price or entry <= 0:
+                continue
+            created = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
+            age_hours = (now - created).total_seconds() / 3600.0
+            pct = round(((price - entry) / entry) * 100.0, 2)
+            o1 = pct if age_hours >= 1.0 and r["outcome_1h_pct"] is None else None
+            o6 = pct if age_hours >= 6.0 and r["outcome_6h_pct"] is None else None
+            o24 = pct if age_hours >= 24.0 and r["outcome_24h_pct"] is None else None
+            if o1 is not None or o6 is not None or o24 is not None:
+                self.update_outcomes(r["id"], o1, o6, o24)
+                updated += 1
+        return updated
+
     def list_journal(self, limit: int = 50) -> list[dict[str, Any]]:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
