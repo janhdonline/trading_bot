@@ -1,0 +1,7 @@
+module_id: orderflow_radar
+type: plugin
+why_it_exists: Analyzes L2 orderbook depth imbalance and Cumulative Volume Delta (CVD) absorption
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_v3_plugins.py -q"

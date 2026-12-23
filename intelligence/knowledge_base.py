@@ -138,6 +138,43 @@ class KnowledgeBase:
                 updated += 1
         return updated
 
+    def get_calibration_stats(self) -> dict[str, Any]:
+        """Compute empirical Brier score across all resolved 24h journal outcomes."""
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT confidence, outcome_24h_pct FROM trade_journal
+                WHERE outcome_24h_pct IS NOT NULL
+                """
+            ).fetchall()
+        if not rows:
+            return {"resolved_count": 0, "brier_score": None, "empirical_win_rate_pct": None}
+        sq_errors: list[float] = []
+        wins = 0
+        for r in rows:
+            prob = max(0.0, min(1.0, float(r["confidence"]) / 100.0))
+            actual = 1.0 if float(r["outcome_24h_pct"]) > 0 else 0.0
+            wins += int(actual)
+            sq_errors.append((prob - actual) ** 2)
+        brier = round(sum(sq_errors) / len(sq_errors), 4)
+        win_rate = round((wins / len(rows)) * 100.0, 2)
+        return {
+            "resolved_count": len(rows),
+            "brier_score": brier,
+            "empirical_win_rate_pct": win_rate,
+        }
+
+    def calibrate_confidence(self, raw_confidence: int) -> float:
+        """Shrink raw AI confidence toward empirical hit-rate when history exists."""
+        stats = self.get_calibration_stats()
+        n = int(stats["resolved_count"])
+        emp = stats["empirical_win_rate_pct"]
+        if n < 3 or emp is None:
+            return round(float(raw_confidence) * 0.85, 1)
+        weight_emp = min(0.6, n / 20.0)
+        calibrated = (1.0 - weight_emp) * float(raw_confidence) + weight_emp * float(emp)
+        return round(max(0.0, min(100.0, calibrated)), 1)
+
     def list_journal(self, limit: int = 50) -> list[dict[str, Any]]:
         with db_session(self.db_path) as conn:
             rows = conn.execute(

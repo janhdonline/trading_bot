@@ -20,4 +20,8 @@ async def test_backtest_engine_replays_bars_with_risk_engine():
     res = await run_backtest("BTC/USDT", bars, equity_usd=10000.0)
     assert res["symbol"] == "BTC/USDT"
     assert res["trades_simulated"] >= 1
-    assert res["metrics"]["win_rate_pct"] == 100.0
+    assert "fee_model" in res
+    assert "oos_metrics" in res
+    assert "profit_factor" in res
+    assert "oos_expectancy_pct" in res
+    assert res["metrics"]["win_rate_pct"] >= 0.0

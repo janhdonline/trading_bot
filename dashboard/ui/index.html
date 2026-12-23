@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ApexQuantLab v2.6 — Modular Quant OS</title>
+  <title>ApexQuantLab v3.0 — High-Precision Quant OS</title>
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -17,6 +17,7 @@
     .brand { font-weight: 700; font-size: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .pill { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--border); }
     .pill.demo { color: var(--green); border-color: #166534; }
+    .pill.info { color: #93c5fd; border-color: #1d4ed8; }
     nav { display: flex; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--border); overflow-x: auto; }
     nav button { background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap; }
     nav button.active { background: #1e293b; color: var(--text); border-color: var(--border); font-weight: 600; }
@@ -29,10 +30,11 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .card h2 { font-size: 15px; margin-bottom: 12px; color: #f3f4f6; }
     #chart-box { width: 100%; height: 380px; }
-    .verdict { font-size: 18px; font-weight: 800; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; text-align: center; }
+    .verdict { font-size: 18px; font-weight: 800; padding: 10px 14px; border-radius: 8px; margin-bottom: 10px; text-align: center; }
     .verdict.wait { background: #292524; color: var(--amber); border: 1px solid #78350f; }
     .verdict.buy { background: #052e16; color: var(--green); border: 1px solid #166534; }
     .verdict.trap { background: #450a0a; color: var(--red); border: 1px solid #991b1b; }
+    .micro-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 12px; }
     .bar-row { margin-bottom: 8px; font-size: 12px; }
     .bar-track { height: 6px; background: #1f2937; border-radius: 4px; overflow: hidden; margin-top: 3px; }
     .bar-fill { height: 100%; background: var(--accent); }
@@ -45,20 +47,21 @@
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .list-item { padding: 10px; border-bottom: 1px solid var(--border); font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .status-msg { font-size: 12px; color: var(--muted); margin-top: 8px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin-bottom: 14px; }
     .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
     .kpi .lbl { font-size: 11px; color: var(--muted); }
-    .kpi .val { font-size: 17px; font-weight: 700; margin-top: 2px; }
+    .kpi .val { font-size: 16px; font-weight: 700; margin-top: 2px; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span>ApexQuantLab v2.6</span>
+      <span>ApexQuantLab v3.0</span>
       <span class="pill demo">DEMO ONLY</span>
       <span id="kill-pill" class="pill">KILL-SWITCH: ACTIVE</span>
       <span id="ai-pill" class="pill">AI: UNCONFIGURED_SAFE_HOLD</span>
-      <span id="sync-pill" class="pill">SYNC: demo_offline_fallback</span>
+      <span id="conf-pill" class="pill info">CONFLUENCE: 0/100</span>
+      <span id="mtf-pill" class="pill info">MTF: NEUTRAL</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px;">
       <select id="pair-select" style="width:130px;margin:0;">
@@ -75,23 +78,28 @@
     <button data-tab="news">News &amp; Macro Pulse</button>
     <button data-tab="plugins">Plugin Store</button>
     <button data-tab="settings">Integrations &amp; API Center</button>
-    <button data-tab="journal">Knowledge Journal &amp; QuantStats</button>
+    <button data-tab="journal">Walk-Forward Lab &amp; QuantStats</button>
   </nav>
 
   <main>
     <section id="tab-hub" class="tab active">
       <div class="grid-2">
         <div class="card">
-          <h2>Market Structure Chart (Lightweight Charts v5)</h2>
+          <h2>Market Structure Chart (Lightweight Charts v5 • 4h/1h/15m)</h2>
+          <div class="micro-strip">
+            <span id="ob-pill" class="pill">L2 Imbalance: 0.0%</span>
+            <span id="cvd-pill" class="pill">CVD Delta: 0.0</span>
+            <span id="sync-pill" class="pill">SYNC: demo_offline_fallback</span>
+          </div>
           <div id="chart-box"></div>
         </div>
         <div class="card">
-          <h2>Trade Decision Dossier</h2>
+          <h2>6-Layer Confluence Dossier</h2>
           <div id="verdict-badge" class="verdict wait">WAIT — NO CLEAR EDGE</div>
-          <div id="dossier-summary" style="font-size:13px;color:var(--muted);margin-bottom:12px;"></div>
+          <div id="dossier-summary" style="font-size:13px;color:var(--muted);margin-bottom:10px;"></div>
           <div id="score-bars"></div>
           <div class="btn-row">
-            <button class="btn" id="btn-analyze">Deep Analyze Now</button>
+            <button class="btn" id="btn-analyze">Deep Analyze Now (6-Layer Gate)</button>
             <button class="btn green" id="btn-approve">Execute Demo Trade (Co-Pilot)</button>
             <button class="btn gray" id="btn-reject">Reject &amp; Shadow Track</button>
           </div>
@@ -115,7 +123,7 @@
 
     <section id="tab-plugins" class="tab">
       <div class="card">
-        <h2>Plugin Store (Circuit-Breaker Isolated)</h2>
+        <h2>Plugin Store (6 Uncorrelated Analysis Plugins + Utilities)</h2>
         <div id="plugins-list"></div>
       </div>
     </section>
@@ -165,10 +173,10 @@
 
     <section id="tab-journal" class="tab">
       <div class="card">
-        <h2>Knowledge Journal, Backtest Lab &amp; QuantStats</h2>
+        <h2>Walk-Forward Out-of-Sample Lab, Brier Calibration &amp; QuantStats</h2>
         <div class="kpi-grid" id="qs-metrics"></div>
         <div class="btn-row" style="margin-bottom:14px;">
-          <button class="btn" id="btn-backtest">Run Backtest (Selected Pair)</button>
+          <button class="btn" id="btn-backtest">Run Walk-Forward Backtest (Fees + Slippage)</button>
         </div>
         <div class="status-msg" id="bt-status" style="margin-bottom:12px;"></div>
         <div id="journal-list"></div>
@@ -261,6 +269,13 @@
       document.getElementById('ai-pill').textContent = 'AI: ' + st.ai_status;
       document.getElementById('sync-pill').textContent = 'SYNC: ' + st.sync_source;
 
+      const cf = st.confluence || {};
+      document.getElementById('conf-pill').textContent =
+        `CONFLUENCE: ${(cf.score ?? 0).toFixed(1)}/100 (${cf.aligned_plugins ?? 0}/${cf.total_plugins ?? 6})`;
+      document.getElementById('mtf-pill').textContent = 'MTF: ' + (cf.mtf_alignment || 'NEUTRAL');
+      document.getElementById('ob-pill').textContent = 'L2 Imbalance: ' + ((st.orderbook_imbalance || 0) * 100).toFixed(1) + '%';
+      document.getElementById('cvd-pill').textContent = 'CVD Delta: ' + (st.cvd_delta || 0).toFixed(1);
+
       const d = st.dossier;
       const badge = document.getElementById('verdict-badge');
       badge.textContent = d.verdict;
@@ -282,12 +297,14 @@
       ).join('');
 
       const qs = st.quantstats || {};
+      const cal = st.calibration || {};
       document.getElementById('qs-metrics').innerHTML = [
         ['Total Trades', qs.total_trades ?? 0],
         ['Win Rate', (qs.win_rate_pct ?? 0) + '%'],
         ['Max Drawdown', (qs.max_drawdown_pct ?? 0) + '%'],
         ['Sharpe', qs.sharpe ?? 0],
-        ['Cum Return', (qs.cumulative_return_pct ?? 0) + '%'],
+        ['Brier Score', cal.brier_score !== null && cal.brier_score !== undefined ? cal.brier_score : 'N/A'],
+        ['Empirical Hit', cal.empirical_win_rate_pct !== null && cal.empirical_win_rate_pct !== undefined ? cal.empirical_win_rate_pct + '%' : 'N/A'],
       ].map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join('');
 
       document.getElementById('journal-list').innerHTML = (st.journal || []).map(j =>
@@ -311,7 +328,8 @@
       const sym = document.getElementById('pair-select').value;
       const r = await fetch('/api/analyze', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ symbol: sym }) });
       const data = await r.json();
-      document.getElementById('hub-status').textContent = 'Analyzed: ' + data.dossier.verdict;
+      document.getElementById('hub-status').textContent =
+        `Analyzed (${data.confluence.score}/100, ${data.confluence.mtf_alignment}): ${data.dossier.verdict}`;
       await refreshState();
     };
     document.getElementById('btn-approve').onclick = async () => {
@@ -379,7 +397,9 @@
       const sym = document.getElementById('pair-select').value;
       const r = await fetch('/api/backtest', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ symbol: sym }) });
       const d = await r.json();
-      document.getElementById('bt-status').textContent = `Backtest (${d.symbol}): ${d.trades_simulated} trades simulated | WinRate=${d.metrics.win_rate_pct}% | CumRet=${d.metrics.cumulative_return_pct}%`;
+      document.getElementById('bt-status').textContent =
+        `Walk-Forward (${d.symbol} | ${d.fee_model}): ${d.trades_simulated} trades (${d.oos_trades} OOS) | ` +
+        `PF=${d.profit_factor} | OOS Exp=${d.oos_expectancy_pct}% | WinRate=${d.metrics.win_rate_pct}%`;
     };
 
     refreshState();

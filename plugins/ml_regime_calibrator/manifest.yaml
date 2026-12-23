@@ -1,0 +1,7 @@
+module_id: ml_regime_calibrator
+type: plugin
+why_it_exists: Scores statistical volatility regime and empirical historical expectancy
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_v3_plugins.py -q"

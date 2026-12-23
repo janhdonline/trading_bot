@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from connectors.llm.universal_llm import LLMHoldError, UniversalLLMClient
 from core.risk_engine import RiskEngine
 from core.schemas import CouncilSide, FactSheet, TradeDossier
+from intelligence.knowledge_base import KnowledgeBase
 
 
 class JudgeOutput(BaseModel):
@@ -51,20 +52,28 @@ class AICouncil:
         self,
         llm_client: UniversalLLMClient,
         risk_engine: RiskEngine,
+        knowledge_base: KnowledgeBase | None = None,
+        enforce_confluence_gate: bool = False,
     ) -> None:
         self.llm = llm_client
         self.risk_engine = risk_engine
+        self.knowledge_base = knowledge_base
+        self.enforce_confluence_gate = enforce_confluence_gate
 
     @staticmethod
     def _score_bars(fact: FactSheet) -> dict[str, float]:
         by_id = {s.module_id: s.score for s in fact.plugin_signals if s.ok}
         return {
             "Structure": round(by_id.get("market_structure", 50.0), 1),
+            "Orderflow (L2/CVD)": round(by_id.get("orderflow_radar", 50.0), 1),
             "R:R & Liquidity": round(
                 min(100.0, fact.rr_ratio * 35.0) if fact.spread_pct <= 0.0012 else 20.0, 1
             ),
             "Derivatives": round(by_id.get("derivatives_radar", 50.0), 1),
-            "Social Pulse": 55.0 if fact.sanitized_news else 50.0,
+            "Regime & MTF": round(
+                (by_id.get("ta_indicators", 50.0) + by_id.get("ml_regime_calibrator", 50.0)) / 2.0,
+                1,
+            ),
             "History Match": round(fact.similar_case_hit_rate or 50.0, 1),
         }
 
@@ -81,6 +90,40 @@ class AICouncil:
             if fact.resistance_levels
             else fact.price + abs(fact.price - default_sl) * 2.2
         )
+
+        # High-Selectivity Abstention Gate: refuse to waste LLM calls or force low-edge trades
+        if self.enforce_confluence_gate and not fact.confluence_passed:
+            risk_verdict = self.risk_engine.evaluate(
+                equity_usd=equity_usd,
+                entry_price=fact.price,
+                stop_loss=default_sl,
+                take_profit=default_tp1,
+                spread_pct=fact.spread_pct,
+                funding_rate=fact.funding_rate,
+                current_open_risk_pct=current_open_risk_pct,
+                macro_event_override=fact.macro_event_active,
+            )
+            return TradeDossier(
+                symbol=fact.symbol,
+                verdict="WAIT — NO CLEAR EDGE",
+                confidence=0,
+                calibrated_confidence=0.0,
+                confluence_score=fact.confluence_score,
+                mtf_alignment=fact.mtf_alignment,
+                entry_price=fact.price,
+                stop_loss=round(default_sl, 4),
+                take_profit_1=round(default_tp1, 4),
+                rr_ratio=round(fact.rr_ratio, 2),
+                why_it_works=[],
+                key_risks=list(fact.confluence_reasons),
+                summary=(
+                    f"ABSTAINED by ConfluenceGate ({fact.confluence_score:.1f}/100): "
+                    + "; ".join(fact.confluence_reasons[:2])
+                ),
+                score_bars=score_bars,
+                risk_verdict=risk_verdict,
+                ai_status="CONFLUENCE_ABSTAINED",
+            )
 
         fact_json = fact.model_dump_json()
         try:
@@ -118,6 +161,9 @@ class AICouncil:
                 symbol=fact.symbol,
                 verdict="WAIT — NO CLEAR EDGE",
                 confidence=0,
+                calibrated_confidence=0.0,
+                confluence_score=fact.confluence_score,
+                mtf_alignment=fact.mtf_alignment,
                 entry_price=fact.price,
                 stop_loss=round(default_sl, 4),
                 take_profit_1=round(default_tp1, 4),
@@ -147,8 +193,6 @@ class AICouncil:
         summary = judge.summary
         if not risk_verdict.approved:
             final_verdict = "TRAP — AVOID" if judge.verdict == "A+ BUY ZONE" else judge.verdict
-            if final_verdict == "A+ BUY ZONE":
-                final_verdict = "TRAP — AVOID"
             key_risks.insert(0, f"Deterministic Risk Veto: {', '.join(risk_verdict.vetoes)}")
             summary = f"VETOED by RiskEngine ({', '.join(risk_verdict.vetoes)}). {summary}"
 
@@ -159,10 +203,20 @@ class AICouncil:
             else 0.0
         )
 
+        raw_conf = judge.confidence if risk_verdict.approved else min(judge.confidence, 35)
+        cal_conf = (
+            self.knowledge_base.calibrate_confidence(raw_conf)
+            if self.knowledge_base is not None
+            else round(raw_conf * 0.85, 1)
+        )
+
         return TradeDossier(
             symbol=fact.symbol,
             verdict=final_verdict,
-            confidence=judge.confidence if risk_verdict.approved else min(judge.confidence, 35),
+            confidence=raw_conf,
+            calibrated_confidence=cal_conf,
+            confluence_score=fact.confluence_score,
+            mtf_alignment=fact.mtf_alignment,
             entry_price=judge.entry_price,
             stop_loss=judge.stop_loss,
             take_profit_1=judge.take_profit_1,

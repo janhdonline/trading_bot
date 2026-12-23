@@ -4,7 +4,23 @@ import pandas as pd
 import pandas_ta_classic as ta
 
 from core.interfaces import BasePlugin
-from core.schemas import MarketSnapshot, PluginSignal
+from core.schemas import MarketSnapshot, OHLCVBar, PluginSignal
+
+
+def _timeframe_bias(bars: list[OHLCVBar]) -> str:
+    if len(bars) < 25:
+        return "NEUTRAL"
+    df = pd.DataFrame([b.model_dump() for b in bars])
+    ema20 = ta.ema(df["close"], length=20)
+    ema50 = ta.ema(df["close"], length=50) if len(df) >= 50 else ema20
+    close = float(df["close"].iloc[-1])
+    e20 = float(ema20.iloc[-1]) if ema20 is not None and pd.notna(ema20.iloc[-1]) else close
+    e50 = float(ema50.iloc[-1]) if ema50 is not None and pd.notna(ema50.iloc[-1]) else close
+    if close > e20 >= e50:
+        return "BULLISH"
+    if close < e20 <= e50:
+        return "BEARISH"
+    return "NEUTRAL"
 
 
 class TAIndicatorsPlugin(BasePlugin):
@@ -41,26 +57,41 @@ class TAIndicatorsPlugin(BasePlugin):
             else 20.0
         )
 
-        # Typical price VWAP over window
         tp = (df["high"] + df["low"] + df["close"]) / 3.0
         vol_sum = float(df["volume"].sum()) or 1.0
         vwap = float((tp * df["volume"]).sum() / vol_sum)
 
-        score = 50.0
-        if close > ema20 > ema50:
-            score += 18.0
-        elif close < ema20 < ema50:
-            score -= 18.0
-        if close > vwap:
-            score += 7.0
+        bias_1h = "BULLISH" if close > ema20 >= ema50 else (
+            "BEARISH" if close < ema20 <= ema50 else "NEUTRAL"
+        )
+        bias_4h = _timeframe_bias(snapshot.ohlcv_4h) if snapshot.ohlcv_4h else bias_1h
+        bias_15m = _timeframe_bias(snapshot.ohlcv_15m) if snapshot.ohlcv_15m else bias_1h
+
+        if bias_4h == bias_1h == bias_15m == "BULLISH":
+            mtf_alignment = "ALIGNED_BULL"
+        elif bias_4h == bias_1h == bias_15m == "BEARISH":
+            mtf_alignment = "ALIGNED_BEAR"
+        elif bias_4h == "BEARISH" and bias_1h == "BULLISH":
+            mtf_alignment = "COUNTER_TREND"
         else:
-            score -= 7.0
+            mtf_alignment = "MIXED"
+
+        score = 50.0
+        if close > ema20 >= ema50:
+            score += 18.0
+        elif close < ema20 <= ema50:
+            score -= 18.0
+        score += 7.0 if close > vwap else -7.0
         if 45.0 <= rsi <= 68.0:
             score += 10.0
         elif rsi > 75.0 or rsi < 25.0:
             score -= 10.0
         if adx >= 25.0:
             score += 5.0
+        if mtf_alignment == "ALIGNED_BULL":
+            score += 10.0
+        elif mtf_alignment == "COUNTER_TREND":
+            score -= 20.0
 
         score = max(0.0, min(100.0, round(score, 2)))
         bias = "BULLISH" if score >= 60 else ("BEARISH" if score <= 40 else "NEUTRAL")
@@ -69,7 +100,10 @@ class TAIndicatorsPlugin(BasePlugin):
             score=score,
             bias=bias,
             confidence=min(1.0, round(adx / 40.0, 2)),
-            summary=f"EMA20={ema20:.2f}, RSI={rsi:.1f}, ADX={adx:.1f}, VWAP={vwap:.2f}",
+            summary=(
+                f"MTF={mtf_alignment} (4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}), "
+                f"RSI={rsi:.1f}, ADX={adx:.1f}"
+            ),
             metrics={
                 "ema20": round(ema20, 4),
                 "ema50": round(ema50, 4),
@@ -77,5 +111,9 @@ class TAIndicatorsPlugin(BasePlugin):
                 "atr": round(atr, 4),
                 "adx": round(adx, 2),
                 "vwap": round(vwap, 4),
+                "bias_4h": bias_4h,
+                "bias_1h": bias_1h,
+                "bias_15m": bias_15m,
+                "mtf_alignment": mtf_alignment,
             },
         )

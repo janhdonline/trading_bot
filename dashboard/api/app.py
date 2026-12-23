@@ -21,15 +21,18 @@ from connectors.llm.universal_llm import LLMSettings, UniversalLLMClient
 from connectors.social.telegram_sync import TelegramSync
 from core.registry import ModuleRegistry
 from core.risk_engine import RiskEngine
-from core.schemas import MarketSnapshot, TradeDossier
+from core.schemas import TradeDossier
 from dashboard.api.sync_worker import SUPPORTED_PAIRS, LiveSyncWorker
 from intelligence.ai_council import AICouncil
+from intelligence.confluence_gate import ConfluenceGate
 from intelligence.fact_builder import FactBuilder
 from intelligence.knowledge_base import KnowledgeBase
 from plugins.backtest_engine.adapter import run_backtest
 from plugins.derivatives_radar.adapter import DerivativesRadarPlugin
 from plugins.macro_regime.adapter import MacroRegimePlugin
 from plugins.market_structure.adapter import MarketStructurePlugin
+from plugins.ml_regime_calibrator.adapter import MLRegimeCalibratorPlugin
+from plugins.orderflow_radar.adapter import OrderflowRadarPlugin
 from plugins.quantstats_report.adapter import compute_performance_report
 from plugins.ta_indicators.adapter import TAIndicatorsPlugin
 
@@ -79,7 +82,7 @@ def create_app(
     llm_cfg_path: str | Path = "shared_state/llm_config_enc.json",
     integrations_cfg_path: str | Path = "shared_state/integrations_enc.json",
 ) -> FastAPI:
-    app = FastAPI(title="Agent-Native Modular Quant OS v2.6", version="2.6.0")
+    app = FastAPI(title="Agent-Native Modular Quant OS v3.0", version="3.0.0")
     resolved_db = db_path or os.environ.get("QUANT_DB_PATH", "shared_state/quant.db")
 
     risk_engine = RiskEngine()
@@ -88,14 +91,27 @@ def create_app(
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
     integrations = IntegrationsStore(config_path=integrations_cfg_path)
     sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
-    fact_builder = FactBuilder(knowledge_base=kb)
-    council = AICouncil(llm_client=llm_client, risk_engine=risk_engine)
+    confluence_gate = ConfluenceGate(min_score=85.0, min_aligned_plugins=4)
+    fact_builder = FactBuilder(knowledge_base=kb, confluence_gate=confluence_gate)
+    council = AICouncil(
+        llm_client=llm_client,
+        risk_engine=risk_engine,
+        knowledge_base=kb,
+        enforce_confluence_gate=True,
+    )
 
     bars_btc = sync_worker.bars_by_symbol["BTC/USDT"]
     state: dict[str, Any] = {
         "symbol": "BTC/USDT",
         "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
         "latest_regime": "RANGE",
+        "latest_confluence": {
+            "score": 0.0,
+            "aligned_plugins": 0,
+            "total_plugins": 6,
+            "mtf_alignment": "NEUTRAL",
+            "passed": False,
+        },
     }
 
     def _session_token() -> str:
@@ -159,7 +175,7 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "version": "2.6.0", "mode": "demo_only"}
+        return {"ok": True, "version": "3.0.0", "mode": "demo_only"}
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_user: str = Depends(require_auth)) -> HTMLResponse:
@@ -185,6 +201,10 @@ def create_app(
             "sync_source": sync_worker.sync_source,
             "kill_switch": risk_engine.kill_switch_state,
             "ai_status": llm_client.status,
+            "orderbook_imbalance": sync_worker.imbalance_by_symbol.get(sym, 0.0),
+            "cvd_delta": sync_worker.cvd_by_symbol.get(sym, 0.0),
+            "confluence": state["latest_confluence"],
+            "calibration": kb.get_calibration_stats(),
             "candles": [b.model_dump() for b in candles],
             "dossier": dossier.model_dump(mode="json"),
             "plugins": [
@@ -222,6 +242,7 @@ def create_app(
                         "verdict": state["latest_dossier"].verdict,
                         "kill_switch": risk_engine.kill_switch_state,
                         "sync_source": sync_worker.sync_source,
+                        "confluence_score": state["latest_confluence"]["score"],
                     }
                 )
                 yield f"data: {payload}\n\n"
@@ -236,23 +257,15 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
-        bars_now = sync_worker.bars_by_symbol[sym]
-        last = bars_now[-1].close
-        snap = MarketSnapshot(
-            symbol=sym,
-            price=last,
-            bid=last * 0.9999,
-            ask=last * 1.0001,
-            spread_pct=0.0002,
-            funding_rate=sync_worker.funding_by_symbol.get(sym, 0.0001),
-            ohlcv=bars_now,
-        )
+        snap = sync_worker.build_snapshot(sym)
         enabled_map = {p.module_id: p for p in registry.list_plugins() if p.enabled}
         all_plugins = [
             (TAIndicatorsPlugin(), 3.0),
             (MarketStructurePlugin(), 3.0),
+            (OrderflowRadarPlugin(), 3.0),
             (DerivativesRadarPlugin(), 3.0),
             (MacroRegimePlugin(), 3.0),
+            (MLRegimeCalibratorPlugin(), 3.0),
         ]
         active_plugins = [(p, t) for p, t in all_plugins if p.module_id in enabled_map]
         fact = await fact_builder.build(
@@ -262,6 +275,14 @@ def create_app(
         state["symbol"] = sym
         state["latest_regime"] = fact.regime
         state["latest_dossier"] = dossier
+        state["latest_confluence"] = {
+            "score": fact.confluence_score,
+            "aligned_plugins": fact.aligned_plugins,
+            "total_plugins": fact.total_plugins,
+            "mtf_alignment": fact.mtf_alignment,
+            "passed": fact.confluence_passed,
+            "reasons": fact.confluence_reasons,
+        }
 
         if dossier.verdict == "A+ BUY ZONE" and integrations.settings.telegram_bot_token:
             tg = TelegramSync(
@@ -269,9 +290,14 @@ def create_app(
                 integrations.settings.telegram_chat_id,
             )
             await tg.send_alert(
-                f"<b>A+ BUY ZONE</b> {sym} @ {dossier.entry_price} | R:R {dossier.rr_ratio}"
+                f"<b>A+ BUY ZONE</b> {sym} @ {dossier.entry_price} | "
+                f"Confluence {fact.confluence_score}/100 | R:R {dossier.rr_ratio}"
             )
-        return {"dossier": dossier.model_dump(mode="json"), "regime": fact.regime}
+        return {
+            "dossier": dossier.model_dump(mode="json"),
+            "regime": fact.regime,
+            "confluence": state["latest_confluence"],
+        }
 
     @app.post("/api/decision/approve")
     async def approve_decision(
@@ -408,7 +434,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v2.6 Test Alert (Demo Only)"
+            "ApexQuantLab v3.0 Test Alert (Demo Only)"
         )
 
     @app.post("/api/backtest")

@@ -33,6 +33,10 @@ class MarketSnapshot(BaseModel):
     spread_pct: float = Field(ge=0)
     funding_rate: float = 0.0
     oi_delta_pct: float = 0.0
+    orderbook_imbalance: float = Field(ge=-1.0, le=1.0, default=0.0)
+    cvd_delta: float = 0.0
+    bid_depth_usd: float = Field(ge=0.0, default=0.0)
+    ask_depth_usd: float = Field(ge=0.0, default=0.0)
     ohlcv: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_4h: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_15m: list[OHLCVBar] = Field(default_factory=list)
@@ -77,6 +81,8 @@ class FactSheet(BaseModel):
     spread_pct: float = Field(ge=0)
     funding_rate: float = 0.0
     oi_delta_pct: float = 0.0
+    orderbook_imbalance: float = 0.0
+    cvd_delta: float = 0.0
     rr_ratio: float = 0.0
     support_levels: list[float] = Field(default_factory=list)
     resistance_levels: list[float] = Field(default_factory=list)
@@ -86,6 +92,13 @@ class FactSheet(BaseModel):
     similar_case_count: int = 0
     macro_event_active: bool = False
     macro_event_name: str | None = None
+    mtf_alignment: str = "NEUTRAL"
+    confluence_score: float = 0.0
+    aligned_plugins: int = 0
+    total_plugins: int = 0
+    confluence_passed: bool = False
+    confluence_reasons: list[str] = Field(default_factory=list)
+    brier_score: float | None = None
 
 
 class CouncilSide(BaseModel):
@@ -113,6 +126,9 @@ class TradeDossier(BaseModel):
         "WAIT — NO CLEAR EDGE"
     )
     confidence: int = Field(ge=0, le=100, default=0)
+    calibrated_confidence: float | None = None
+    confluence_score: float = Field(ge=0.0, le=100.0, default=0.0)
+    mtf_alignment: str = "NEUTRAL"
     entry_price: float = Field(ge=0.0, default=0.0)
     stop_loss: float = Field(ge=0.0, default=0.0)
     take_profit_1: float = Field(ge=0.0, default=0.0)
