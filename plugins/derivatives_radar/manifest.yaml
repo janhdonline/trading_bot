@@ -1,0 +1,7 @@
+module_id: derivatives_radar
+type: plugin
+why_it_exists: Checks funding rate (> +0.05% veto), OI delta, and squeeze risk
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_starter_plugins.py -q"

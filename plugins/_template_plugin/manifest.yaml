@@ -1,0 +1,7 @@
+module_id: _template_plugin
+type: plugin
+why_it_exists: Copy-ready template for new analysis plugins
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/ -q"

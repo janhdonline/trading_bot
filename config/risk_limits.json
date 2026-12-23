@@ -1,0 +1,11 @@
+{
+  "mode": "demo_only",
+  "min_risk_per_trade_pct": 0.005,
+  "max_risk_per_trade_pct": 0.01,
+  "default_risk_per_trade_pct": 0.0075,
+  "max_portfolio_heat_pct": 0.025,
+  "min_reward_risk_ratio": 2.0,
+  "max_orderbook_spread_pct": 0.0012,
+  "max_long_funding_rate_pct": 0.0005,
+  "macro_event_window_hours": 2.0
+}

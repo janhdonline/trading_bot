@@ -1,0 +1,43 @@
+plugins:
+  ta_indicators:
+    enabled: true
+    weight: 0.25
+    timeout_sec: 3.0
+  market_structure:
+    enabled: true
+    weight: 0.30
+    timeout_sec: 3.0
+  derivatives_radar:
+    enabled: true
+    weight: 0.25
+    timeout_sec: 3.0
+  macro_regime:
+    enabled: true
+    weight: 0.20
+    timeout_sec: 3.0
+  quantstats_report:
+    enabled: true
+    weight: 0.0
+    timeout_sec: 3.0
+
+connectors:
+  exchanges:
+    bybit_demo:
+      enabled: true
+      timeout_sec: 5.0
+    binance_spot:
+      enabled: true
+      timeout_sec: 5.0
+  social:
+    crypto_rss:
+      enabled: true
+      timeout_sec: 5.0
+    cryptopanic:
+      enabled: false
+      timeout_sec: 5.0
+    reddit_rss:
+      enabled: false
+      timeout_sec: 5.0
+    telegram_sync:
+      enabled: false
+      timeout_sec: 5.0

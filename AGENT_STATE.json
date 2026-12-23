@@ -1,0 +1,8 @@
+{
+  "version": "2.5.0",
+  "current_sprint": "B",
+  "current_layer": "L3",
+  "status": "in_progress",
+  "completed_layers": ["L1", "L2"],
+  "last_updated": "2026-12-23T21:12:00Z"
+}

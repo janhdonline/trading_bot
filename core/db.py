@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS system_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trade_journal (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    status TEXT NOT NULL, -- APPROVED_DEMO | REJECTED_SHADOW | CLOSED
+    regime TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    take_profit_1 REAL NOT NULL,
+    rr_ratio REAL NOT NULL,
+    position_size_usd REAL NOT NULL,
+    risk_amount_usd REAL NOT NULL,
+    confidence INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    outcome_1h_pct REAL,
+    outcome_6h_pct REAL,
+    outcome_24h_pct REAL,
+    autopsy_lesson TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trade_journal_symbol_regime
+    ON trade_journal(symbol, regime);
+"""
+
+
+def get_connection(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=5.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    return conn
+
+
+@contextmanager
+def db_session(db_path: str | Path) -> Iterator[sqlite3.Connection]:
+    conn = get_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: str | Path) -> None:
+    with db_session(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)

@@ -1,0 +1,7 @@
+module_id: macro_regime
+type: plugin
+why_it_exists: Classifies market regime and enforces FOMC/CPI +-2h macro veto gate
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_starter_plugins.py -q"

@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class OHLCVBar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timestamp: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class MarketSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    timeframe: str = "1h"
+    price: float = Field(gt=0)
+    bid: float = Field(gt=0)
+    ask: float = Field(gt=0)
+    spread_pct: float = Field(ge=0)
+    funding_rate: float = 0.0
+    oi_delta_pct: float = 0.0
+    ohlcv: list[OHLCVBar] = Field(default_factory=list)
+    ohlcv_4h: list[OHLCVBar] = Field(default_factory=list)
+    ohlcv_15m: list[OHLCVBar] = Field(default_factory=list)
+    timestamp_utc: datetime = Field(default_factory=utc_now)
+
+
+class PluginSignal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    module_id: str
+    score: float = Field(ge=0.0, le=100.0, default=50.0)
+    bias: Literal["BULLISH", "BEARISH", "NEUTRAL"] = "NEUTRAL"
+    confidence: float = Field(ge=0.0, le=1.0, default=0.0)
+    summary: str = ""
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    veto_reason: str | None = None
+    latency_ms: float = 0.0
+    ok: bool = True
+    error: str | None = None
+
+
+class RiskVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved: bool
+    vetoes: list[str] = Field(default_factory=list)
+    position_size_usd: float = Field(ge=0.0, default=0.0)
+    position_qty: float = Field(ge=0.0, default=0.0)
+    risk_amount_usd: float = Field(ge=0.0, default=0.0)
+    risk_pct: float = Field(ge=0.0, default=0.0)
+    portfolio_heat_pct: float = Field(ge=0.0, default=0.0)
+    kill_switch_state: Literal["ACTIVE", "SOFT", "HARD"] = "ACTIVE"
+
+
+class FactSheet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    timestamp_utc: datetime = Field(default_factory=utc_now)
+    regime: str = "RANGE"
+    price: float = Field(gt=0)
+    spread_pct: float = Field(ge=0)
+    funding_rate: float = 0.0
+    oi_delta_pct: float = 0.0
+    rr_ratio: float = 0.0
+    support_levels: list[float] = Field(default_factory=list)
+    resistance_levels: list[float] = Field(default_factory=list)
+    plugin_signals: list[PluginSignal] = Field(default_factory=list)
+    sanitized_news: list[str] = Field(default_factory=list)
+    similar_case_hit_rate: float | None = None
+    similar_case_count: int = 0
+    macro_event_active: bool = False
+    macro_event_name: str | None = None
+
+
+class CouncilSide(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stance: Literal["BULL", "BEAR"]
+    arguments: list[str] = Field(min_length=3, max_length=3)
+    change_of_mind_condition: str = Field(min_length=5)
+
+    @field_validator("arguments")
+    @classmethod
+    def check_non_empty_args(cls, v: list[str]) -> list[str]:
+        if any(not item.strip() for item in v):
+            raise ValueError("All 3 arguments must be non-empty")
+        return v
+
+
+class TradeDossier(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dossier_id: str = Field(default_factory=lambda: str(uuid4()))
+    symbol: str
+    timestamp_utc: datetime = Field(default_factory=utc_now)
+    verdict: Literal["A+ BUY ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"] = (
+        "WAIT — NO CLEAR EDGE"
+    )
+    confidence: int = Field(ge=0, le=100, default=0)
+    entry_price: float = Field(ge=0.0, default=0.0)
+    stop_loss: float = Field(ge=0.0, default=0.0)
+    take_profit_1: float = Field(ge=0.0, default=0.0)
+    take_profit_2: float | None = None
+    rr_ratio: float = Field(ge=0.0, default=0.0)
+    why_it_works: list[str] = Field(default_factory=list)
+    key_risks: list[str] = Field(default_factory=list)
+    summary: str = "WAIT — NO CLEAR EDGE"
+    score_bars: dict[str, float] = Field(default_factory=dict)
+    bull_case: CouncilSide | None = None
+    bear_case: CouncilSide | None = None
+    risk_verdict: RiskVerdict | None = None
+    ai_status: str = "UNCONFIGURED_SAFE_HOLD"

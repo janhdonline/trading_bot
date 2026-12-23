@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.env
+shared_state/*.db
+shared_state/*.db-wal
+shared_state/*.db-shm
+shared_state/*_enc.json
+shared_state/backups/
+logs/*.log
+!logs/.gitkeep
+!shared_state/.gitkeep
+!reports/gates/.gitkeep
+!reports/ui/.gitkeep

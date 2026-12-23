@@ -1,0 +1,7 @@
+module_id: ta_indicators
+type: plugin
+why_it_exists: Computes EMA 20/50/200, ADX, RSI, ATR, VWAP via pandas-ta-classic
+inputs: [MarketSnapshot]
+outputs: [PluginSignal]
+conditions: ["timeout_sec <= 3", "no_network_calls"]
+test_cmd: "pytest tests/plugins/test_ta_indicators.py -q"
