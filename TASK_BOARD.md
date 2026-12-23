@@ -8,5 +8,5 @@
 - [x] Layer 3: Encrypted Universal LLM, FactBuilder, Anti-Sycophancy AI Council, Knowledge Base (`reports/gates/L3.txt`)
 
 ## Sprint C: Dashboard, QuantStats, Ops & Closeout
-- [ ] Layer 4: FastAPI + Lightweight Charts v5 Dashboard, Docker Compose, E2E Browser Verification (`reports/gates/L4.txt`)
-- [ ] Layer 5: QuantStats Lab, Backup/Restore, VPS Ops Scripts, Docs, `v2.5.0` Tag (`reports/gates/L5.txt`)
+- [x] Layer 4: FastAPI + Lightweight Charts v5 Dashboard, Docker Compose, E2E Browser Verification (`reports/gates/L4.txt`)
+- [x] Layer 5: QuantStats Lab, Backup/Restore, VPS Ops Scripts, Docs, `v2.5.0` Tag (`reports/gates/L5.txt`)
