@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from core.db import db_session, init_db
+from core.schemas import TradeDossier, utc_now
+
+
+class KnowledgeBase:
+    """SQLite WAL Empirical Knowledge Base, Shadow Tracker, and Loss Autopsy."""
+
+    def __init__(self, db_path: str | Path = "shared_state/quant.db") -> None:
+        self.db_path = Path(db_path)
+        init_db(self.db_path)
+
+    def record_decision(
+        self,
+        dossier: TradeDossier,
+        regime: str,
+        status: str,  # APPROVED_DEMO | REJECTED_SHADOW
+    ) -> str:
+        pos_usd = dossier.risk_verdict.position_size_usd if dossier.risk_verdict else 0.0
+        risk_usd = dossier.risk_verdict.risk_amount_usd if dossier.risk_verdict else 0.0
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO trade_journal (
+                    id, symbol, verdict, status, regime,
+                    entry_price, stop_loss, take_profit_1, rr_ratio,
+                    position_size_usd, risk_amount_usd, confidence,
+                    summary, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dossier.dossier_id,
+                    dossier.symbol,
+                    dossier.verdict,
+                    status,
+                    regime,
+                    dossier.entry_price,
+                    dossier.stop_loss,
+                    dossier.take_profit_1,
+                    dossier.rr_ratio,
+                    pos_usd,
+                    risk_usd,
+                    dossier.confidence,
+                    dossier.summary,
+                    utc_now().isoformat(),
+                ),
+            )
+        return dossier.dossier_id
+
+    def update_outcomes(
+        self,
+        record_id: str,
+        outcome_1h_pct: float | None = None,
+        outcome_6h_pct: float | None = None,
+        outcome_24h_pct: float | None = None,
+    ) -> str | None:
+        autopsy: str | None = None
+        if outcome_24h_pct is not None and outcome_24h_pct < 0:
+            autopsy = self._generate_loss_autopsy(record_id, outcome_24h_pct)
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                UPDATE trade_journal
+                SET outcome_1h_pct = COALESCE(?, outcome_1h_pct),
+                    outcome_6h_pct = COALESCE(?, outcome_6h_pct),
+                    outcome_24h_pct = COALESCE(?, outcome_24h_pct),
+                    autopsy_lesson = COALESCE(?, autopsy_lesson)
+                WHERE id = ?
+                """,
+                (outcome_1h_pct, outcome_6h_pct, outcome_24h_pct, autopsy, record_id),
+            )
+        return autopsy
+
+    def _generate_loss_autopsy(self, record_id: str, outcome_24h_pct: float) -> str:
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT symbol, regime, rr_ratio FROM trade_journal WHERE id = ?",
+                (record_id,),
+            ).fetchone()
+        if not row:
+            return f"Loss autopsy ({outcome_24h_pct:.2f}%): review invalidation stop."
+        return (
+            f"Loss in {row['symbol']} ({row['regime']}, R:R {row['rr_ratio']:.2f}) "
+            f"of {outcome_24h_pct:.2f}% at 24h: tighten regime filter or require stronger BOS."
+        )
+
+    def get_similar_case_stats(self, symbol: str, regime: str) -> tuple[float | None, int]:
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT outcome_24h_pct FROM trade_journal
+                WHERE symbol = ? AND regime = ? AND outcome_24h_pct IS NOT NULL
+                """,
+                (symbol, regime),
+            ).fetchall()
+        if not rows:
+            return None, 0
+        wins = sum(1 for r in rows if float(r["outcome_24h_pct"]) > 0)
+        return round((wins / len(rows)) * 100.0, 2), len(rows)
+
+    def list_journal(self, limit: int = 50) -> list[dict[str, Any]]:
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM trade_journal ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]

@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from pydantic import BaseModel, Field
+
+from core.interfaces import BaseLLM
+
+PROVIDER_PRESETS: dict[str, str] = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "openai": "https://api.openai.com/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "groq": "https://api.groq.com/openai/v1",
+    "custom": "",
+}
+
+
+class LLMSettings(BaseModel):
+    provider: str = "openrouter"
+    base_url: str = "https://openrouter.ai/api/v1"
+    api_key: str = ""
+    tier1_model: str = "openai/gpt-4o-mini"
+    bull_model: str = "openai/gpt-4o-mini"
+    bear_model: str = "deepseek/deepseek-chat"
+    judge_model: str = "openai/gpt-4o-mini"
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+
+
+def mask_secret(secret: str) -> str:
+    if not secret:
+        return ""
+    if len(secret) <= 6:
+        return "••••"
+    prefix = secret[:3] if "-" in secret[:5] else ""
+    return f"{prefix}••••{secret[-4:]}"
+
+
+class LLMHoldError(RuntimeError):
+    """Raised when LLM is unconfigured or offline (SAFE_HOLD)."""
+
+    def __init__(self, status: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class UniversalLLMClient(BaseLLM):
+    def __init__(
+        self,
+        config_path: str | Path = "shared_state/llm_config_enc.json",
+        master_key: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.config_path = Path(config_path)
+        self._master_key = master_key or os.environ.get("SETTINGS_MASTER_KEY", "")
+        self.transport = transport
+        self.status: str = "UNCONFIGURED_SAFE_HOLD"
+        self.settings: LLMSettings = self._load_settings()
+
+    def _fernet(self) -> Fernet:
+        if not self._master_key:
+            raise ValueError("SETTINGS_MASTER_KEY is not set")
+        return Fernet(self._master_key.encode("utf-8"))
+
+    def _load_settings(self) -> LLMSettings:
+        if not self.config_path.exists():
+            self.status = "UNCONFIGURED_SAFE_HOLD"
+            return LLMSettings()
+        try:
+            wrapper = json.loads(self.config_path.read_text(encoding="utf-8"))
+            token = wrapper.get("ciphertext", "")
+            raw = self._fernet().decrypt(token.encode("utf-8")).decode("utf-8")
+            settings = LLMSettings(**json.loads(raw))
+            self.status = "ACTIVE" if settings.api_key else "UNCONFIGURED_SAFE_HOLD"
+            return settings
+        except (InvalidToken, ValueError, KeyError):
+            self.status = "UNCONFIGURED_SAFE_HOLD"
+            return LLMSettings()
+
+    def save_and_reload(self, settings: LLMSettings) -> dict[str, Any]:
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = settings.model_dump_json().encode("utf-8")
+        ciphertext = self._fernet().encrypt(payload).decode("utf-8")
+        self.config_path.write_text(
+            json.dumps({"v": 1, "ciphertext": ciphertext}, indent=2),
+            encoding="utf-8",
+        )
+        self.settings = self._load_settings()
+        return self.get_masked_settings()
+
+    def get_masked_settings(self) -> dict[str, Any]:
+        data = self.settings.model_dump()
+        data["api_key"] = mask_secret(self.settings.api_key)
+        data["has_api_key"] = bool(self.settings.api_key)
+        data["status"] = self.status
+        return data
+
+    def _model_for(self, tier: str, role: str) -> str:
+        if tier == "tier1":
+            return self.settings.tier1_model
+        if role == "bull":
+            return self.settings.bull_model
+        if role == "bear":
+            return self.settings.bear_model
+        return self.settings.judge_model
+
+    async def test_connection(self) -> dict[str, Any]:
+        if not self.settings.api_key or not self.settings.base_url:
+            self.status = "UNCONFIGURED_SAFE_HOLD"
+            return {"ok": False, "status": self.status, "error": "API key or Base URL missing"}
+        start = time.perf_counter()
+        headers = {
+            "Authorization": f"Bearer {self.settings.api_key}",
+            "User-Agent": "ApexQuantLab/2.5",
+        }
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.settings.base_url.rstrip("/"),
+                timeout=8.0,
+                headers=headers,
+                transport=self.transport,
+            ) as client:
+                resp = await client.get("/models")
+                latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                if resp.status_code == 200:
+                    self.status = "ACTIVE"
+                    return {"ok": True, "status": "ACTIVE", "latency_ms": latency_ms}
+                self.status = "OFFLINE_SAFE_HOLD"
+                return {
+                    "ok": False,
+                    "status": self.status,
+                    "latency_ms": latency_ms,
+                    "error": f"Provider returned HTTP {resp.status_code}",
+                }
+        except Exception as exc:
+            self.status = "OFFLINE_SAFE_HOLD"
+            return {
+                "ok": False,
+                "status": self.status,
+                "error": f"Connection failed: {type(exc).__name__}",
+            }
+
+    async def fetch_models(self) -> list[str]:
+        if not self.settings.api_key or not self.settings.base_url:
+            return []
+        headers = {
+            "Authorization": f"Bearer {self.settings.api_key}",
+            "User-Agent": "ApexQuantLab/2.5",
+        }
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.settings.base_url.rstrip("/"),
+                timeout=8.0,
+                headers=headers,
+                transport=self.transport,
+            ) as client:
+                resp = await client.get("/models")
+                if resp.status_code != 200:
+                    return []
+                items = resp.json().get("data", [])
+                return [m["id"] for m in items if isinstance(m, dict) and "id" in m][:100]
+        except Exception:
+            return []
+
+    async def complete_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        tier: str = "tier2",
+        role: str = "judge",
+    ) -> dict[str, Any]:
+        if not self.settings.api_key or not self.settings.base_url:
+            self.status = "UNCONFIGURED_SAFE_HOLD"
+            raise LLMHoldError(self.status, "LLM API key not configured")
+
+        model = self._model_for(tier, role)
+        headers = {
+            "Authorization": f"Bearer {self.settings.api_key}",
+            "User-Agent": "ApexQuantLab/2.5",
+            **self.settings.extra_headers,
+        }
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        }
+
+        last_err = ""
+        async with httpx.AsyncClient(
+            base_url=self.settings.base_url.rstrip("/"),
+            timeout=20.0,
+            headers=headers,
+            transport=self.transport,
+        ) as client:
+            for attempt in range(3):
+                try:
+                    resp = await client.post("/chat/completions", json=body)
+                    if resp.status_code == 200:
+                        self.status = "ACTIVE"
+                        content = resp.json()["choices"][0]["message"]["content"]
+                        return json.loads(content)
+                    last_err = f"HTTP {resp.status_code}"
+                    if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                        await asyncio.sleep(0.2 * (2**attempt))
+                        continue
+                    break
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__}: {exc}"
+                    if attempt < 2:
+                        await asyncio.sleep(0.2 * (2**attempt))
+                        continue
+                    break
+
+        self.status = "OFFLINE_SAFE_HOLD"
+        raise LLMHoldError(self.status, f"LLM request failed after retries: {last_err}")

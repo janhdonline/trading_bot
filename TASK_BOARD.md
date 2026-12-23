@@ -5,7 +5,7 @@
 - [x] Layer 2: Exchange/Social Connectors, Prompt Firewall, 4 Starter Plugins (`reports/gates/L2.txt`)
 
 ## Sprint B: Deep Intelligence & Knowledge Base
-- [ ] Layer 3: Encrypted Universal LLM, FactBuilder, Anti-Sycophancy AI Council, Knowledge Base (`reports/gates/L3.txt`)
+- [x] Layer 3: Encrypted Universal LLM, FactBuilder, Anti-Sycophancy AI Council, Knowledge Base (`reports/gates/L3.txt`)
 
 ## Sprint C: Dashboard, QuantStats, Ops & Closeout
 - [ ] Layer 4: FastAPI + Lightweight Charts v5 Dashboard, Docker Compose, E2E Browser Verification (`reports/gates/L4.txt`)
