@@ -98,6 +98,8 @@ class FactSheet(BaseModel):
     total_plugins: int = 0
     confluence_passed: bool = False
     confluence_reasons: list[str] = Field(default_factory=list)
+    recommended_side: Literal["LONG", "SHORT", "NONE"] = "NONE"
+    atr_14: float = 0.0
     brier_score: float | None = None
 
 
@@ -122,9 +124,10 @@ class TradeDossier(BaseModel):
     dossier_id: str = Field(default_factory=lambda: str(uuid4()))
     symbol: str
     timestamp_utc: datetime = Field(default_factory=utc_now)
-    verdict: Literal["A+ BUY ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"] = (
-        "WAIT — NO CLEAR EDGE"
-    )
+    verdict: Literal[
+        "A+ BUY ZONE", "A+ SHORT ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"
+    ] = "WAIT — NO CLEAR EDGE"
+    side: Literal["LONG", "SHORT", "NONE"] = "NONE"
     confidence: int = Field(ge=0, le=100, default=0)
     calibrated_confidence: float | None = None
     confluence_score: float = Field(ge=0.0, le=100.0, default=0.0)

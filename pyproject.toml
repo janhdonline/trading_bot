@@ -1,6 +1,6 @@
 [project]
 name = "agent-native-quant-os"
-version = "2.5.0"
+version = "5.0.0"
 description = "Lightweight, modular, agent-native Crypto Quant & AI Decision Framework (Paper/Demo Mode)"
 requires-python = ">=3.11"
 

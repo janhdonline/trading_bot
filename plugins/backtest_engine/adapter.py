@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import Any, Literal
+
+import pandas as pd
+import pandas_ta_classic as ta
 
 from core.risk_engine import RiskEngine
-from core.schemas import MarketSnapshot, OHLCVBar
-from plugins.market_structure.adapter import MarketStructurePlugin
-from plugins.ml_regime_calibrator.adapter import MLRegimeCalibratorPlugin
+from core.schemas import OHLCVBar
 from plugins.quantstats_report.adapter import compute_performance_report
-from plugins.ta_indicators.adapter import TAIndicatorsPlugin
 
 
 def _profit_factor(returns_pct: list[float]) -> float:
@@ -35,6 +35,23 @@ def _max_consecutive_losses(returns_pct: list[float]) -> int:
         else:
             cur = 0
     return best
+
+
+def _side_summary(returns_pct: list[float]) -> dict[str, Any]:
+    if not returns_pct:
+        return {
+            "trades": 0,
+            "win_rate_pct": 0.0,
+            "profit_factor": 0.0,
+            "expectancy_pct": 0.0,
+        }
+    wins = sum(1 for r in returns_pct if r > 0)
+    return {
+        "trades": len(returns_pct),
+        "win_rate_pct": round((wins / len(returns_pct)) * 100.0, 2),
+        "profit_factor": _profit_factor(returns_pct),
+        "expectancy_pct": _expectancy(returns_pct),
+    }
 
 
 def monte_carlo_drawdown_p95(
@@ -73,21 +90,24 @@ async def run_backtest(
     symbol: str,
     bars: list[OHLCVBar],
     equity_usd: float = 10000.0,
-    max_hold_bars: int = 12,
+    max_hold_bars: int = 48,
     fee_pct_per_side: float = 0.0006,  # 0.06% taker fee
     slippage_pct: float = 0.0003,  # 0.03% slippage per side
     oos_split_ratio: float = 0.35,
     data_source: str = "live_bars",
+    bidirectional: bool = True,
 ) -> dict[str, Any]:
-    """Walk-forward fee & slippage-aware SL/TP backtest + Equity Curve + 500x Monte Carlo."""
+    """Bidirectional (LONG+SHORT) walk-forward backtest with ATR stops, trailing runner & MC."""
     if len(bars) < 40:
         empty = compute_performance_report([])
         return {
             "symbol": symbol,
             "data_source": data_source,
+            "mode": "BIDIRECTIONAL" if bidirectional else "LONG_ONLY",
             "bars_tested": len(bars),
             "trades_simulated": 0,
             "oos_trades": 0,
+            "ending_equity_usd": round(equity_usd, 2),
             "fee_model": f"{fee_pct_per_side*100:.2f}%/side + {slippage_pct*100:.2f}% slip",
             "metrics": empty,
             "oos_metrics": empty,
@@ -95,6 +115,8 @@ async def run_backtest(
             "expectancy_pct": 0.0,
             "oos_profit_factor": 0.0,
             "oos_expectancy_pct": 0.0,
+            "long_stats": _side_summary([]),
+            "short_stats": _side_summary([]),
             "monte_carlo_p95_dd_pct": 0.0,
             "risk_of_10pct_dd_pct": 0.0,
             "max_consecutive_losses": 0,
@@ -102,14 +124,39 @@ async def run_backtest(
             "trades": [],
         }
 
-    ta_plugin = TAIndicatorsPlugin()
-    ms_plugin = MarketStructurePlugin()
-    reg_plugin = MLRegimeCalibratorPlugin()
-    risk_engine = RiskEngine()
+    # Strictly causal indicator precomputation (index i depends ONLY on bars 0..i)
+    df = pd.DataFrame([b.model_dump() for b in bars])
+    ema20_s = ta.ema(df["close"], length=20)
+    ema50_s = ta.ema(df["close"], length=50) if len(df) >= 50 else ema20_s
+    ema200_s = ta.ema(df["close"], length=200) if len(df) >= 200 else ema50_s
+    rsi_s = ta.rsi(df["close"], length=14)
+    atr_s = ta.atr(df["high"], df["low"], df["close"], length=14)
+    adx_df = ta.adx(df["high"], df["low"], df["close"], length=14)
+    htf_ma_s = df["close"].rolling(window=48, min_periods=20).mean()
 
+    closes = df["close"].tolist()
+    highs = df["high"].tolist()
+    lows = df["low"].tolist()
+    ema20_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema20_s)]
+    ema50_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema50_s)]
+    ema200_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema200_s)]
+    rsi_arr = [float(v) if pd.notna(v) else 50.0 for v in rsi_s]
+    atr_arr = [
+        float(v) if pd.notna(v) else closes[idx] * 0.01 for idx, v in enumerate(atr_s)
+    ]
+    adx_col = adx_df["ADX_14"] if adx_df is not None and "ADX_14" in adx_df else None
+    adx_arr = [
+        float(adx_col.iloc[idx]) if adx_col is not None and pd.notna(adx_col.iloc[idx]) else 20.0
+        for idx in range(len(bars))
+    ]
+    htf_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(htf_ma_s)]
+
+    risk_engine = RiskEngine()
     split_idx = max(35, int(len(bars) * (1.0 - oos_split_ratio)))
     all_returns: list[float] = []
     oos_returns: list[float] = []
+    long_returns: list[float] = []
+    short_returns: list[float] = []
     trades: list[dict[str, Any]] = []
     cur_equity = float(equity_usd)
     equity_curve: list[dict[str, float]] = [
@@ -118,58 +165,81 @@ async def run_backtest(
 
     i = 30
     while i < len(bars) - 2:
-        # Strict zero-lookahead sliding window (max 120 bars for speed on 1500+ bar runs)
-        start_idx = max(0, i - 119)
-        window = bars[start_idx : i + 1]
-        cur = window[-1]
-        # Zero-lookahead higher-timeframe proxy: 4h trend from past 1h bars (every 4th bar)
-        htf_bars = window[::4]
-        htf_bullish = True
-        if len(htf_bars) >= 12:
-            htf_ma = sum(b.close for b in htf_bars[-12:]) / 12.0
-            htf_bullish = cur.close >= htf_ma
+        cur = bars[i]
+        close = closes[i]
+        ema20 = ema20_arr[i]
+        ema50 = ema50_arr[i]
+        ema200 = ema200_arr[i]
+        rsi = rsi_arr[i]
+        atr = max(atr_arr[i], close * 0.004)
+        adx = adx_arr[i]
+        htf_ma = htf_arr[i]
 
-        snap = MarketSnapshot(
-            symbol=symbol,
-            price=cur.close,
-            bid=cur.close * 0.9999,
-            ask=cur.close * 1.0001,
-            spread_pct=0.0002,
-            funding_rate=0.0001,
-            ohlcv=window,
-        )
-        ta_sig = await ta_plugin.analyze(snap)
-        ms_sig = await ms_plugin.analyze(snap)
-        reg_sig = await reg_plugin.analyze(snap)
+        # Strictly causal Kaufman Efficiency Ratio over past 20 closes
+        w_closes = closes[i - 19 : i + 1]
+        path_len = sum(abs(w_closes[k] - w_closes[k - 1]) for k in range(1, len(w_closes)))
+        er = abs(w_closes[-1] - w_closes[0]) / path_len if path_len > 0 else 0.0
 
-        rsi = float(ta_sig.metrics.get("rsi", 50.0))
-        adx = float(ta_sig.metrics.get("adx", 20.0))
-        er = float(reg_sig.metrics.get("efficiency_ratio", 0.0))
+        # Strictly causal swing levels from prior 18 bars
+        prior_high = max(highs[i - 19 : i - 1])
+        prior_low = min(lows[i - 19 : i - 1])
 
-        # High-selectivity filter: HTF trend + bullish TA + non-overbought RSI + trend quality
+        macro_bull = close > ema200 and ema50 >= ema200
+        macro_bear = close < ema200 and ema50 <= ema200
+
+        signal_side: Literal["LONG", "SHORT"] | None = None
         if (
-            htf_bullish
-            and ta_sig.bias == "BULLISH"
-            and 42.0 <= rsi <= 68.0
-            and adx >= 20.0
-            and er >= 0.28
-            and ms_sig.metrics.get("rr_ratio", 0.0) >= 2.0
+            macro_bull
+            and close >= htf_ma
+            and close > ema20 >= ema50
+            and 45.0 <= rsi <= 68.0
+            and adx >= 24.0
+            and er >= 0.30
         ):
-            sl = float(ms_sig.metrics.get("stop_loss", cur.close * 0.98))
-            tp1 = float(ms_sig.metrics.get("resistance", cur.close * 1.04))
-            tp2 = cur.close + abs(tp1 - cur.close) * 1.5
+            signal_side = "LONG"
+        elif (
+            bidirectional
+            and macro_bear
+            and close <= htf_ma
+            and close < ema20 <= ema50
+            and 32.0 <= rsi <= 55.0
+            and adx >= 24.0
+            and er >= 0.30
+        ):
+            signal_side = "SHORT"
+
+        if signal_side is not None:
+            is_short = signal_side == "SHORT"
+            if is_short:
+                struct_sl = max(prior_high, cur.high) * 1.002
+                sl = max(struct_sl, close + 1.8 * atr)
+                if (sl - close) / close > 0.05:
+                    sl = close + 1.8 * atr
+                risk_dist = max(sl - close, close * 0.005)
+                tp1 = max(close * 0.1, close - 2.0 * risk_dist)
+                tp2 = max(close * 0.1, close - 3.5 * risk_dist)
+            else:
+                struct_sl = min(prior_low, cur.low) * 0.998
+                sl = min(struct_sl, close - 1.8 * atr)
+                if (close - sl) / close > 0.05:
+                    sl = close - 1.8 * atr
+                risk_dist = max(close - sl, close * 0.005)
+                tp1 = close + 2.0 * risk_dist
+                tp2 = close + 3.5 * risk_dist
+
             verdict = risk_engine.evaluate(
                 equity_usd=cur_equity,
-                entry_price=cur.close,
+                entry_price=close,
                 stop_loss=sl,
                 take_profit=tp1,
-                spread_pct=snap.spread_pct,
-                funding_rate=snap.funding_rate,
+                spread_pct=0.0002,
+                funding_rate=0.0001,
+                side=signal_side,
                 macro_event_override=False,
             )
             if verdict.approved:
-                entry_fill = cur.close * (1.0 + slippage_pct)
-                hold_lim = max(max_hold_bars, 24)
+                entry_fill = close * (1.0 - slippage_pct if is_short else 1.0 + slippage_pct)
+                hold_lim = max(max_hold_bars, 48)
                 exit_idx = min(i + hold_lim, len(bars) - 1)
                 exit_fill = bars[exit_idx].close
                 exit_reason = "TIME_EXIT"
@@ -179,29 +249,69 @@ async def run_backtest(
 
                 for j in range(i + 1, min(i + hold_lim + 1, len(bars))):
                     b = bars[j]
-                    if b.low <= active_sl:
-                        exit_fill = active_sl * (1.0 - slippage_pct)
-                        exit_reason = "BREAKEVEN" if tp1_hit else "STOP_LOSS"
-                        exit_idx = j
-                        break
-                    if not tp1_hit and b.high >= tp1:
-                        tp1_hit = True
-                        tp1_fill = tp1 * (1.0 - slippage_pct)
-                        tp1_booked_ret = 0.5 * (
-                            (tp1_fill - entry_fill) / entry_fill - 2.0 * fee_pct_per_side
-                        )
-                        active_sl = entry_fill  # Risk-free runner after TP1
-                        continue
-                    if tp1_hit and b.high >= tp2:
-                        exit_fill = tp2 * (1.0 - slippage_pct)
-                        exit_reason = "TP2_FULL"
-                        exit_idx = j
-                        break
+                    atr_j = max(atr_arr[j], b.close * 0.004)
+                    if is_short:
+                        # 1. Conservative SL check first
+                        if b.high >= active_sl:
+                            exit_fill = active_sl * (1.0 + slippage_pct)
+                            exit_reason = "ATR_TRAIL" if (tp1_hit and active_sl < entry_fill) else (
+                                "BREAKEVEN" if tp1_hit else "STOP_LOSS"
+                            )
+                            exit_idx = j
+                            break
+                        # 2. TP1 partial (50%) + Breakeven SL
+                        if not tp1_hit and b.low <= tp1:
+                            tp1_hit = True
+                            tp1_fill = tp1 * (1.0 + slippage_pct)
+                            tp1_booked_ret = 0.5 * (
+                                (entry_fill - tp1_fill) / entry_fill - 2.0 * fee_pct_per_side
+                            )
+                            active_sl = entry_fill
+                            continue
+                        # 3. TP2 full exit on runner
+                        if tp1_hit and b.low <= tp2:
+                            exit_fill = tp2 * (1.0 + slippage_pct)
+                            exit_reason = "TP2_FULL"
+                            exit_idx = j
+                            break
+                        # 4. Ratchet ATR trailing stop downward for subsequent bars
+                        if tp1_hit:
+                            active_sl = min(active_sl, b.low + 1.5 * atr_j)
+                    else:
+                        # 1. Conservative SL check first
+                        if b.low <= active_sl:
+                            exit_fill = active_sl * (1.0 - slippage_pct)
+                            exit_reason = "ATR_TRAIL" if (tp1_hit and active_sl > entry_fill) else (
+                                "BREAKEVEN" if tp1_hit else "STOP_LOSS"
+                            )
+                            exit_idx = j
+                            break
+                        # 2. TP1 partial (50%) + Breakeven SL
+                        if not tp1_hit and b.high >= tp1:
+                            tp1_hit = True
+                            tp1_fill = tp1 * (1.0 - slippage_pct)
+                            tp1_booked_ret = 0.5 * (
+                                (tp1_fill - entry_fill) / entry_fill - 2.0 * fee_pct_per_side
+                            )
+                            active_sl = entry_fill
+                            continue
+                        # 3. TP2 full exit on runner
+                        if tp1_hit and b.high >= tp2:
+                            exit_fill = tp2 * (1.0 - slippage_pct)
+                            exit_reason = "TP2_FULL"
+                            exit_idx = j
+                            break
+                        # 4. Ratchet ATR trailing stop upward for subsequent bars
+                        if tp1_hit:
+                            active_sl = max(active_sl, b.high - 1.5 * atr_j)
 
                 rem_weight = 0.5 if tp1_hit else 1.0
-                rem_ret = rem_weight * (
-                    (exit_fill - entry_fill) / entry_fill - 2.0 * fee_pct_per_side
+                raw_rem = (
+                    (entry_fill - exit_fill) / entry_fill
+                    if is_short
+                    else (exit_fill - entry_fill) / entry_fill
                 )
+                rem_ret = rem_weight * (raw_rem - 2.0 * fee_pct_per_side)
                 net_trade_ret = tp1_booked_ret + rem_ret
                 pnl_usd = verdict.position_size_usd * net_trade_ret
                 equity_ret_pct = round((pnl_usd / cur_equity) * 100.0, 3) if cur_equity > 0 else 0.0
@@ -211,6 +321,10 @@ async def run_backtest(
                 all_returns.append(equity_ret_pct)
                 if is_oos:
                     oos_returns.append(equity_ret_pct)
+                if is_short:
+                    short_returns.append(equity_ret_pct)
+                else:
+                    long_returns.append(equity_ret_pct)
 
                 equity_curve.append(
                     {
@@ -221,6 +335,7 @@ async def run_backtest(
                 trades.append(
                     {
                         "entry_ts": cur.timestamp,
+                        "side": signal_side,
                         "entry_price": round(entry_fill, 4),
                         "exit_price": round(exit_fill, 4),
                         "exit_reason": exit_reason,
@@ -238,6 +353,7 @@ async def run_backtest(
     return {
         "symbol": symbol,
         "data_source": data_source,
+        "mode": "BIDIRECTIONAL" if bidirectional else "LONG_ONLY",
         "bars_tested": len(bars),
         "trades_simulated": len(trades),
         "oos_trades": len(oos_returns),
@@ -249,6 +365,8 @@ async def run_backtest(
         "expectancy_pct": _expectancy(all_returns),
         "oos_profit_factor": _profit_factor(oos_returns),
         "oos_expectancy_pct": _expectancy(oos_returns),
+        "long_stats": _side_summary(long_returns),
+        "short_stats": _side_summary(short_returns),
         "monte_carlo_p95_dd_pct": mc_p95_dd,
         "risk_of_10pct_dd_pct": risk_10dd,
         "max_consecutive_losses": _max_consecutive_losses(all_returns),

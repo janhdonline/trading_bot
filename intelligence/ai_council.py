@@ -11,9 +11,9 @@ from intelligence.knowledge_base import KnowledgeBase
 
 
 class JudgeOutput(BaseModel):
-    verdict: Literal["A+ BUY ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"] = (
-        "WAIT — NO CLEAR EDGE"
-    )
+    verdict: Literal[
+        "A+ BUY ZONE", "A+ SHORT ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"
+    ] = "WAIT — NO CLEAR EDGE"
     confidence: int = Field(ge=0, le=100, default=0)
     entry_price: float = Field(gt=0)
     stop_loss: float = Field(gt=0)
@@ -41,9 +41,9 @@ BEAR_SYSTEM_PROMPT = (
 JUDGE_SYSTEM_PROMPT = (
     "You are the Chief Risk Judge. Synthesize the FactSheet, Bull Case, and Bear Case. "
     "Default to 'WAIT — NO CLEAR EDGE' unless edge is clear and R:R >= 2.0. "
-    "Output strict JSON with keys: verdict ('A+ BUY ZONE'|'WAIT — NO CLEAR EDGE'|'TRAP — AVOID'), "
-    "confidence (0-100 int), entry_price, stop_loss, take_profit_1, take_profit_2, "
-    "why_it_works (list), key_risks (list), summary (plain English)."
+    "Output strict JSON with keys: verdict ('A+ BUY ZONE'|'A+ SHORT ZONE'|"
+    "'WAIT — NO CLEAR EDGE'|'TRAP — AVOID'), confidence (0-100 int), entry_price, stop_loss, "
+    "take_profit_1, take_profit_2, why_it_works (list), key_risks (list), summary (plain English)."
 )
 
 
@@ -77,18 +77,48 @@ class AICouncil:
             "History Match": round(fact.similar_case_hit_rate or 50.0, 1),
         }
 
+    @staticmethod
+    def _default_levels(fact: FactSheet, side: Literal["LONG", "SHORT"]) -> tuple[float, float]:
+        atr_floor = max(fact.atr_14 * 1.5, fact.price * 0.008)
+        if side == "SHORT":
+            struct_sl = (
+                fact.resistance_levels[0] * 1.002
+                if fact.resistance_levels and fact.resistance_levels[0] > fact.price
+                else fact.price + atr_floor
+            )
+            sl = max(struct_sl, fact.price + atr_floor)
+            risk_dist = abs(sl - fact.price)
+            tp1 = max(fact.price * 0.1, fact.price - risk_dist * 2.2)
+            return sl, tp1
+        struct_sl = (
+            fact.support_levels[0] * 0.998
+            if fact.support_levels and fact.support_levels[0] < fact.price
+            else fact.price - atr_floor
+        )
+        sl = min(struct_sl, fact.price - atr_floor)
+        risk_dist = abs(fact.price - sl)
+        tp1 = fact.price + risk_dist * 2.2
+        return sl, tp1
+
     async def evaluate(
         self,
         fact: FactSheet,
         equity_usd: float = 10000.0,
         current_open_risk_pct: float = 0.0,
+        same_direction_risk_pct: float = 0.0,
+        open_symbols: set[str] | None = None,
     ) -> TradeDossier:
         score_bars = self._score_bars(fact)
-        default_sl = fact.support_levels[0] * 0.998 if fact.support_levels else fact.price * 0.98
-        default_tp1 = (
-            fact.resistance_levels[0]
-            if fact.resistance_levels
-            else fact.price + abs(fact.price - default_sl) * 2.2
+        inferred_side: Literal["LONG", "SHORT"] = (
+            "SHORT"
+            if (fact.recommended_side == "SHORT" or fact.mtf_alignment == "ALIGNED_BEAR")
+            else "LONG"
+        )
+        default_sl, default_tp1 = self._default_levels(fact, inferred_side)
+        default_tp2 = (
+            fact.price - abs(default_sl - fact.price) * 3.5
+            if inferred_side == "SHORT"
+            else fact.price + abs(fact.price - default_sl) * 3.5
         )
 
         # High-Selectivity Abstention Gate: refuse to waste LLM calls or force low-edge trades
@@ -100,12 +130,17 @@ class AICouncil:
                 take_profit=default_tp1,
                 spread_pct=fact.spread_pct,
                 funding_rate=fact.funding_rate,
+                side=inferred_side,
                 current_open_risk_pct=current_open_risk_pct,
+                same_direction_risk_pct=same_direction_risk_pct,
+                symbol=fact.symbol,
+                open_symbols=open_symbols,
                 macro_event_override=fact.macro_event_active,
             )
             return TradeDossier(
                 symbol=fact.symbol,
                 verdict="WAIT — NO CLEAR EDGE",
+                side="NONE",
                 confidence=0,
                 calibrated_confidence=0.0,
                 confluence_score=fact.confluence_score,
@@ -113,6 +148,7 @@ class AICouncil:
                 entry_price=fact.price,
                 stop_loss=round(default_sl, 4),
                 take_profit_1=round(default_tp1, 4),
+                take_profit_2=round(max(0.0, default_tp2), 4),
                 rr_ratio=round(fact.rr_ratio, 2),
                 why_it_works=[],
                 key_risks=list(fact.confluence_reasons),
@@ -154,12 +190,46 @@ class AICouncil:
                 take_profit=default_tp1,
                 spread_pct=fact.spread_pct,
                 funding_rate=fact.funding_rate,
+                side=inferred_side,
                 current_open_risk_pct=current_open_risk_pct,
+                same_direction_risk_pct=same_direction_risk_pct,
+                symbol=fact.symbol,
+                open_symbols=open_symbols,
                 macro_event_override=fact.macro_event_active,
             )
+            # If deterministic confluence passed without LLM key, surface side cleanly
+            if fact.confluence_passed and risk_verdict.approved and fact.recommended_side != "NONE":
+                quant_verdict: Literal["A+ BUY ZONE", "A+ SHORT ZONE"] = (
+                    "A+ SHORT ZONE" if fact.recommended_side == "SHORT" else "A+ BUY ZONE"
+                )
+                return TradeDossier(
+                    symbol=fact.symbol,
+                    verdict=quant_verdict,
+                    side=fact.recommended_side,
+                    confidence=int(round(fact.confluence_score)),
+                    calibrated_confidence=round(fact.confluence_score * 0.85, 1),
+                    confluence_score=fact.confluence_score,
+                    mtf_alignment=fact.mtf_alignment,
+                    entry_price=fact.price,
+                    stop_loss=round(default_sl, 4),
+                    take_profit_1=round(default_tp1, 4),
+                    take_profit_2=round(max(0.0, default_tp2), 4),
+                    rr_ratio=2.2,
+                    why_it_works=list(fact.confluence_reasons),
+                    key_risks=[f"Quant-only mode ({exc.status}): add LLM key for Bull/Bear debate"],
+                    summary=(
+                        f"{quant_verdict} via Quantitative Confluence "
+                        f"({fact.confluence_score:.1f}/100)"
+                    ),
+                    score_bars=score_bars,
+                    risk_verdict=risk_verdict,
+                    ai_status=exc.status,
+                )
+
             return TradeDossier(
                 symbol=fact.symbol,
                 verdict="WAIT — NO CLEAR EDGE",
+                side="NONE",
                 confidence=0,
                 calibrated_confidence=0.0,
                 confluence_score=fact.confluence_score,
@@ -167,6 +237,7 @@ class AICouncil:
                 entry_price=fact.price,
                 stop_loss=round(default_sl, 4),
                 take_profit_1=round(default_tp1, 4),
+                take_profit_2=round(max(0.0, default_tp2), 4),
                 rr_ratio=round(fact.rr_ratio, 2),
                 why_it_works=[],
                 key_risks=[f"AI in {exc.status}: {exc}"],
@@ -176,6 +247,11 @@ class AICouncil:
                 ai_status=exc.status,
             )
 
+        judge_side: Literal["LONG", "SHORT"] = (
+            "SHORT"
+            if (judge.verdict == "A+ SHORT ZONE" or judge.stop_loss > judge.entry_price)
+            else "LONG"
+        )
         risk_verdict = self.risk_engine.evaluate(
             equity_usd=equity_usd,
             entry_price=judge.entry_price,
@@ -183,16 +259,27 @@ class AICouncil:
             take_profit=judge.take_profit_1,
             spread_pct=fact.spread_pct,
             funding_rate=fact.funding_rate,
+            side=judge_side,
             current_open_risk_pct=current_open_risk_pct,
+            same_direction_risk_pct=same_direction_risk_pct,
+            symbol=fact.symbol,
+            open_symbols=open_symbols,
             macro_event_override=fact.macro_event_active,
         )
 
         # Hard Invariant #2: AI can NEVER override risk_engine.py
         final_verdict: Any = judge.verdict
+        final_side: Literal["LONG", "SHORT", "NONE"] = (
+            "LONG"
+            if judge.verdict == "A+ BUY ZONE"
+            else ("SHORT" if judge.verdict == "A+ SHORT ZONE" else "NONE")
+        )
         key_risks = list(judge.key_risks)
         summary = judge.summary
         if not risk_verdict.approved:
-            final_verdict = "TRAP — AVOID" if judge.verdict == "A+ BUY ZONE" else judge.verdict
+            if judge.verdict in ("A+ BUY ZONE", "A+ SHORT ZONE"):
+                final_verdict = "TRAP — AVOID"
+                final_side = "NONE"
             key_risks.insert(0, f"Deterministic Risk Veto: {', '.join(risk_verdict.vetoes)}")
             summary = f"VETOED by RiskEngine ({', '.join(risk_verdict.vetoes)}). {summary}"
 
@@ -213,6 +300,7 @@ class AICouncil:
         return TradeDossier(
             symbol=fact.symbol,
             verdict=final_verdict,
+            side=final_side,
             confidence=raw_conf,
             calibrated_confidence=cal_conf,
             confluence_score=fact.confluence_score,

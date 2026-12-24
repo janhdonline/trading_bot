@@ -204,6 +204,24 @@ class LiveSyncWorker:
             else 50.0,
         }
 
+    def apply_live_price(self, symbol: str, price: float) -> None:
+        """Apply a sub-second live WebSocket tick to the latest candle of each timeframe."""
+        if price <= 0:
+            return
+        for store in (self.bars_by_symbol, self.bars_4h_by_symbol, self.bars_15m_by_symbol):
+            bars = store.get(symbol)
+            if not bars:
+                continue
+            last = bars[-1]
+            bars[-1] = OHLCVBar(
+                timestamp=last.timestamp,
+                open=last.open,
+                high=max(last.high, price),
+                low=min(last.low, price),
+                close=price,
+                volume=last.volume,
+            )
+
     def current_prices(self) -> dict[str, float]:
         return {sym: bars[-1].close for sym, bars in self.bars_by_symbol.items() if bars}
 

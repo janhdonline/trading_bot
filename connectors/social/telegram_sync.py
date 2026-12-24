@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Callable
 
 import httpx
 
 
 class TelegramSync:
-    """Two-way Co-Pilot Telegram notifier & mobile command handler (Demo Mode only)."""
+    """Two-way Co-Pilot Telegram notifier, webhook & getUpdates long-polling (Demo Mode only)."""
 
     def __init__(
         self,
@@ -112,3 +113,56 @@ class TelegramSync:
 
         await self.send_alert(reply)
         return {"ok": True, "command": cmd, "reply": reply}
+
+    async def fetch_updates(self, offset: int = 0, timeout: int = 10) -> list[dict[str, Any]]:
+        """Fetch incoming Telegram updates via getUpdates (no public HTTPS webhook required)."""
+        if not self.bot_token:
+            return []
+        url = f"https://api.telegram.org/bot{self.bot_token}/getUpdates"
+        params = {"offset": offset, "timeout": timeout}
+        async with httpx.AsyncClient(
+            timeout=float(timeout + 5), transport=self.transport
+        ) as client:
+            resp = await client.get(url, params=params)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            if not data.get("ok"):
+                return []
+            return list(data.get("result", []))
+
+    async def poll_updates_loop(
+        self,
+        *,
+        get_status_fn: Callable[[], str],
+        get_scan_fn: Callable[[], str],
+        get_positions_fn: Callable[[], str],
+        trigger_kill_fn: Callable[[], str],
+        on_decision_fn: Callable[[str, str], str],
+        poll_sleep_sec: float = 2.0,
+    ) -> None:
+        """Continuously poll Telegram getUpdates while bot_token is configured."""
+        offset = 0
+        while True:
+            try:
+                if not self.bot_token:
+                    await asyncio.sleep(10.0)
+                    continue
+                updates = await self.fetch_updates(offset=offset, timeout=10)
+                for upd in updates:
+                    upd_id = int(upd.get("update_id", 0))
+                    if upd_id >= offset:
+                        offset = upd_id + 1
+                    await self.handle_update(
+                        upd,
+                        get_status_fn=get_status_fn,
+                        get_scan_fn=get_scan_fn,
+                        get_positions_fn=get_positions_fn,
+                        trigger_kill_fn=trigger_kill_fn,
+                        on_decision_fn=on_decision_fn,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await asyncio.sleep(5.0)
+            await asyncio.sleep(poll_sleep_sec)

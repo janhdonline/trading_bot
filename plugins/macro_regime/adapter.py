@@ -54,14 +54,22 @@ class MacroRegimePlugin(BasePlugin):
             elif pct_move > 0.02:
                 regime = "TREND_UP"
                 score = 75.0
+            elif pct_move < -0.02:
+                regime = "TREND_DOWN"
+                score = 22.0
             else:
                 regime = "RANGE"
                 score = 55.0
 
+        bias = (
+            "BULLISH"
+            if regime == "TREND_UP"
+            else ("BEARISH" if regime == "TREND_DOWN" else "NEUTRAL")
+        )
         return PluginSignal(
             module_id=self.module_id,
             score=score,
-            bias="BULLISH" if regime == "TREND_UP" else "NEUTRAL",
+            bias=bias,
             confidence=0.7,
             summary=f"Regime={regime}",
             metrics={"regime": regime, "macro_event_name": None},

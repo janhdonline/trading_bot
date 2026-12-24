@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from connectors.exchanges.binance_spot import BinanceSpotDemoExchange
 from connectors.exchanges.bybit_demo import BybitDemoExchange
+from connectors.exchanges.ws_stream import BinancePublicWSStream
 from connectors.integrations_store import IntegrationSettings, IntegrationsStore
 from connectors.llm.universal_llm import LLMSettings, UniversalLLMClient
 from connectors.social.telegram_sync import TelegramSync
@@ -57,6 +58,7 @@ class AnalyzeRequest(BaseModel):
 
 class OpenPositionRequest(BaseModel):
     symbol: str = "BTC/USDT"
+    side: Literal["LONG", "SHORT"] = "LONG"
     equity_usd: float = Field(gt=0, default=10000.0)
     risk_pct: float = Field(ge=0.005, le=0.01, default=0.0075)
     entry_price: float | None = None
@@ -99,7 +101,8 @@ class BacktestRequest(BaseModel):
     symbol: str = "BTC/USDT"
     equity_usd: float = Field(gt=0, default=10000.0)
     use_real_history: bool = False
-    total_bars: int = Field(ge=60, le=2000, default=1500)
+    total_bars: int = Field(ge=60, le=4300, default=1500)
+    bidirectional: bool = True
 
 
 def create_app(
@@ -117,6 +120,7 @@ def create_app(
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
     integrations = IntegrationsStore(config_path=integrations_cfg_path)
     sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
+    ws_stream = BinancePublicWSStream(SUPPORTED_PAIRS)
     confluence_gate = ConfluenceGate(
         min_score=85.0,
         min_aligned_plugins=4,
@@ -158,10 +162,70 @@ def create_app(
             "aligned_plugins": 0,
             "total_plugins": 6,
             "mtf_alignment": "NEUTRAL",
+            "recommended_side": "NONE",
             "passed": False,
             "reasons": [],
         },
+        "last_ws_broker_ts": 0.0,
     }
+
+    def _tg_callbacks() -> dict[str, Any]:
+        def _status() -> str:
+            prices = sync_worker.current_prices()
+            acc = paper_broker.account_summary(prices)
+            return (
+                f"<b>ApexQuantLab v5.0</b> | KS={risk_engine.kill_switch_state}\n"
+                f"Equity: ${acc['current_equity_usd']} | Day: {acc['daily_pnl_pct']}%\n"
+                f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}% / 2.50%"
+            )
+
+        def _scan() -> str:
+            top = state["scanner"][:3]
+            if not top:
+                return "No scan data yet."
+            return "\n".join(
+                f"{r['symbol']}: {r['confluence_score']}/100 ({r['verdict_hint']})" for r in top
+            )
+
+        def _positions() -> str:
+            prices = sync_worker.current_prices()
+            pos = kb.list_open_positions(prices)
+            if not pos:
+                return "No open demo positions."
+            return "\n".join(
+                f"{p['symbol']} {p.get('side', 'LONG')} | "
+                f"PnL: ${p['unrealized_pnl_usd']} ({p['unrealized_pnl_pct']}%)"
+                for p in pos
+            )
+
+        def _kill() -> str:
+            risk_engine.trigger_kill_switch("SOFT")
+            return "SOFT Kill-Switch activated via Telegram. Type RESUME in Dashboard to clear."
+
+        def _decision(action: str, dossier_id: str) -> str:
+            d: TradeDossier = state["latest_dossier"]
+            if action == "reject":
+                kb.record_decision(d, state["latest_regime"], status="REJECTED_SHADOW")
+                return f"Shadow-rejected {d.symbol} ({dossier_id[:8]})."
+            if d.risk_verdict and not d.risk_verdict.approved:
+                return "Blocked: setup vetoed by RiskEngine."
+            kb.record_decision(d, state["latest_regime"], status="APPROVED_DEMO")
+            return f"Approved demo trade {d.symbol} ({dossier_id[:8]})."
+
+        return {
+            "get_status_fn": _status,
+            "get_scan_fn": _scan,
+            "get_positions_fn": _positions,
+            "trigger_kill_fn": _kill,
+            "on_decision_fn": _decision,
+        }
+
+    def _on_ws_tick(sym: str, price: float) -> None:
+        sync_worker.apply_live_price(sym, price)
+        now = time.time()
+        if now - float(state["last_ws_broker_ts"]) >= 2.0:
+            state["last_ws_broker_ts"] = now
+            paper_broker.process_price_ticks(sync_worker.current_prices())
 
     run_bg = (
         enable_background_sync
@@ -171,27 +235,37 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        bg_task: asyncio.Task[Any] | None = None
+        bg_tasks: list[asyncio.Task[Any]] = []
         if run_bg:
-            bg_task = asyncio.create_task(
-                sync_worker.run_loop(
-                    lambda: state["symbol"],
-                    on_tick_cb=paper_broker.process_price_ticks,
+            bg_tasks.append(
+                asyncio.create_task(
+                    sync_worker.run_loop(
+                        lambda: state["symbol"],
+                        on_tick_cb=paper_broker.process_price_ticks,
+                    )
                 )
             )
+            bg_tasks.append(asyncio.create_task(ws_stream.run_forever(_on_ws_tick)))
+            if integrations.settings.telegram_bot_token:
+                tg_poller = TelegramSync(
+                    integrations.settings.telegram_bot_token,
+                    integrations.settings.telegram_chat_id,
+                )
+                bg_tasks.append(asyncio.create_task(tg_poller.poll_updates_loop(**_tg_callbacks())))
         try:
             yield
         finally:
-            if bg_task is not None:
-                bg_task.cancel()
+            for t in bg_tasks:
+                t.cancel()
+            for t in bg_tasks:
                 try:
-                    await bg_task
+                    await t
                 except asyncio.CancelledError:
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v4.0",
-        version="4.0.0",
+        title="Agent-Native Modular Quant OS v5.0",
+        version="5.0.0",
         lifespan=lifespan,
     )
 
@@ -260,9 +334,10 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "4.0.0",
+            "version": "5.0.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
+            "ws_connected": ws_stream.connected,
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -277,6 +352,9 @@ def create_app(
         fact = await fact_builder.build(
             snap, _active_plugins(), raw_headlines=[n["title"] for n in sync_worker.news]
         )
+        verdict_hint = "WAIT"
+        if fact.confluence_passed:
+            verdict_hint = "A+ SHORT" if fact.recommended_side == "SHORT" else "A+ LONG"
         return {
             "symbol": sym,
             "price": round(snap.price, 4),
@@ -285,10 +363,11 @@ def create_app(
             "aligned_plugins": fact.aligned_plugins,
             "total_plugins": fact.total_plugins,
             "mtf_alignment": fact.mtf_alignment,
+            "recommended_side": fact.recommended_side,
             "regime": fact.regime,
             "rr_ratio": fact.rr_ratio,
             "passed": fact.confluence_passed,
-            "verdict_hint": "A+ CANDIDATE" if fact.confluence_passed else "WAIT",
+            "verdict_hint": verdict_hint,
         }
 
     @app.post("/api/scan-all")
@@ -332,6 +411,7 @@ def create_app(
                     "aligned_plugins": 0,
                     "total_plugins": 6,
                     "mtf_alignment": "NEUTRAL",
+                    "recommended_side": "NONE",
                     "regime": "RANGE",
                     "rr_ratio": 0.0,
                     "passed": False,
@@ -341,6 +421,7 @@ def create_app(
             ]
 
         return {
+            "version": "5.0.0",
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": sync_worker.get_24h_change_pct(sym),
@@ -353,6 +434,8 @@ def create_app(
             "supported_pairs": SUPPORTED_PAIRS,
             "scanner": state["scanner"],
             "sync_source": sync_worker.sync_source,
+            "ws_connected": ws_stream.connected,
+            "ws_tick_count": ws_stream.tick_count,
             "kill_switch": risk_engine.kill_switch_state,
             "ai_status": llm_client.status,
             "orderbook_imbalance": sync_worker.imbalance_by_symbol.get(sym, 0.0),
@@ -414,14 +497,16 @@ def create_app(
                         "symbol": sym,
                         "price": bars_now[-1].close if bars_now else 0.0,
                         "verdict": state["latest_dossier"].verdict,
+                        "side": state["latest_dossier"].side,
                         "kill_switch": risk_engine.kill_switch_state,
                         "sync_source": sync_worker.sync_source,
+                        "ws_connected": ws_stream.connected,
                         "confluence_score": state["latest_confluence"]["score"],
                         "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
                     }
                 )
                 yield f"data: {payload}\n\n"
-                await asyncio.sleep(2.0)
+                await asyncio.sleep(1.5)
 
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -459,10 +544,26 @@ def create_app(
         state["plugin_details"] = details
 
         open_heat = kb.get_open_portfolio_heat_pct()
+        inferred_side: Literal["LONG", "SHORT"] = (
+            "SHORT"
+            if (fact.recommended_side == "SHORT" or fact.mtf_alignment == "ALIGNED_BEAR")
+            else "LONG"
+        )
+        same_dir_risk, open_syms = kb.get_directional_exposure(inferred_side)
         dossier = await council.evaluate(
-            fact, equity_usd=req.equity_usd, current_open_risk_pct=open_heat
+            fact,
+            equity_usd=req.equity_usd,
+            current_open_risk_pct=open_heat,
+            same_direction_risk_pct=same_dir_risk,
+            open_symbols=open_syms,
+        )
+        eval_side: Literal["LONG", "SHORT"] = (
+            "SHORT"
+            if (dossier.side == "SHORT" or dossier.stop_loss > dossier.entry_price)
+            else "LONG"
         )
         if dossier.entry_price > 0 and dossier.stop_loss > 0 and dossier.take_profit_1 > 0:
+            dir_risk, syms = kb.get_directional_exposure(eval_side)
             dossier.risk_verdict = risk_engine.evaluate(
                 equity_usd=req.equity_usd,
                 entry_price=dossier.entry_price,
@@ -470,7 +571,11 @@ def create_app(
                 take_profit=dossier.take_profit_1,
                 spread_pct=fact.spread_pct,
                 funding_rate=fact.funding_rate,
+                side=eval_side,
                 current_open_risk_pct=open_heat,
+                same_direction_risk_pct=dir_risk,
+                symbol=sym,
+                open_symbols=syms,
                 requested_risk_pct=req.risk_pct,
                 macro_event_override=fact.macro_event_active,
             )
@@ -483,11 +588,15 @@ def create_app(
             "aligned_plugins": fact.aligned_plugins,
             "total_plugins": fact.total_plugins,
             "mtf_alignment": fact.mtf_alignment,
+            "recommended_side": fact.recommended_side,
             "passed": fact.confluence_passed,
             "reasons": fact.confluence_reasons,
         }
 
-        if dossier.verdict == "A+ BUY ZONE" and integrations.settings.telegram_bot_token:
+        if (
+            dossier.verdict in ("A+ BUY ZONE", "A+ SHORT ZONE")
+            and integrations.settings.telegram_bot_token
+        ):
             tg = TelegramSync(
                 integrations.settings.telegram_bot_token,
                 integrations.settings.telegram_chat_id,
@@ -518,19 +627,40 @@ def create_app(
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
         snap = sync_worker.build_snapshot(sym)
         dossier: TradeDossier = state["latest_dossier"]
+        side: Literal["LONG", "SHORT"] = req.side
+        is_short = side == "SHORT"
+
         entry = req.entry_price or (
             dossier.entry_price if dossier.symbol == sym and dossier.entry_price > 0 else snap.price
         )
-        sl = req.stop_loss or (
-            dossier.stop_loss if dossier.symbol == sym and dossier.stop_loss > 0 else entry * 0.98
-        )
-        tp1 = req.take_profit_1 or (
-            dossier.take_profit_1
-            if dossier.symbol == sym and dossier.take_profit_1 > 0
-            else entry + abs(entry - sl) * 2.2
+        if req.stop_loss:
+            sl = req.stop_loss
+        elif dossier.symbol == sym and dossier.stop_loss > 0 and (
+            (is_short and dossier.stop_loss > entry) or (not is_short and dossier.stop_loss < entry)
+        ):
+            sl = dossier.stop_loss
+        else:
+            sl = entry * (1.02 if is_short else 0.98)
+
+        if req.take_profit_1:
+            tp1 = req.take_profit_1
+        elif dossier.symbol == sym and dossier.take_profit_1 > 0 and (
+            (is_short and dossier.take_profit_1 < entry)
+            or (not is_short and dossier.take_profit_1 > entry)
+        ):
+            tp1 = dossier.take_profit_1
+        else:
+            dist = abs(entry - sl)
+            tp1 = max(entry * 0.1, entry - dist * 2.2) if is_short else entry + dist * 2.2
+
+        tp2 = (
+            max(entry * 0.1, entry - abs(entry - sl) * 3.5)
+            if is_short
+            else entry + abs(entry - sl) * 3.5
         )
 
         open_heat = kb.get_open_portfolio_heat_pct()
+        same_dir_risk, open_syms = kb.get_directional_exposure(side)
         verdict = risk_engine.evaluate(
             equity_usd=req.equity_usd,
             entry_price=entry,
@@ -538,7 +668,11 @@ def create_app(
             take_profit=tp1,
             spread_pct=snap.spread_pct,
             funding_rate=snap.funding_rate,
+            side=side,
             current_open_risk_pct=open_heat,
+            same_direction_risk_pct=same_dir_risk,
+            symbol=sym,
+            open_symbols=open_syms,
             requested_risk_pct=req.risk_pct,
         )
         if not verdict.approved:
@@ -551,9 +685,11 @@ def create_app(
         pos = kb.open_demo_position(
             position_id=pos_id,
             symbol=sym,
+            side=side,
             entry_price=round(entry, 4),
             stop_loss=round(sl, 4),
             take_profit_1=round(tp1, 4),
+            take_profit_2=round(tp2, 4),
             qty=verdict.position_qty,
             notional_usd=verdict.position_size_usd,
             risk_usd=verdict.risk_amount_usd,
@@ -564,12 +700,14 @@ def create_app(
             dossier_id=pos_id,
             symbol=sym,
             verdict=dossier.verdict,
+            side=side,
             confidence=dossier.confidence,
             entry_price=round(entry, 4),
             stop_loss=round(sl, 4),
             take_profit_1=round(tp1, 4),
+            take_profit_2=round(tp2, 4),
             rr_ratio=rr,
-            summary=f"Demo LONG opened via Co-Pilot ({verdict.risk_pct*100:.2f}% risk)",
+            summary=f"Demo {side} opened via Co-Pilot ({verdict.risk_pct*100:.2f}% risk)",
             risk_verdict=verdict,
         )
         kb.record_decision(rec_dossier, state["latest_regime"], status="APPROVED_DEMO")
@@ -765,62 +903,14 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v4.0 Test Alert (Demo Only)"
+            "ApexQuantLab v5.0 Test Alert (Demo Only)"
         )
 
     @app.post("/api/telegram/webhook")
     async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
         s = integrations.settings
         tg = TelegramSync(s.telegram_bot_token, s.telegram_chat_id)
-        prices = sync_worker.current_prices()
-
-        def _status() -> str:
-            acc = paper_broker.account_summary(prices)
-            return (
-                f"<b>ApexQuantLab v4.0</b> | KS={risk_engine.kill_switch_state}\n"
-                f"Equity: ${acc['current_equity_usd']} | Day: {acc['daily_pnl_pct']}%\n"
-                f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}% / 2.50%"
-            )
-
-        def _scan() -> str:
-            top = state["scanner"][:3]
-            if not top:
-                return "No scan data yet."
-            return "\n".join(
-                f"{r['symbol']}: {r['confluence_score']}/100 ({r['mtf_alignment']})" for r in top
-            )
-
-        def _positions() -> str:
-            pos = kb.list_open_positions(prices)
-            if not pos:
-                return "No open demo positions."
-            return "\n".join(
-                f"{p['symbol']} LONG | PnL: ${p['unrealized_pnl_usd']} ({p['unrealized_pnl_pct']}%)"
-                for p in pos
-            )
-
-        def _kill() -> str:
-            risk_engine.trigger_kill_switch("SOFT")
-            return "SOFT Kill-Switch activated via Telegram. Type RESUME in Dashboard to clear."
-
-        def _decision(action: str, dossier_id: str) -> str:
-            d: TradeDossier = state["latest_dossier"]
-            if action == "reject":
-                kb.record_decision(d, state["latest_regime"], status="REJECTED_SHADOW")
-                return f"Shadow-rejected {d.symbol} ({dossier_id[:8]})."
-            if d.risk_verdict and not d.risk_verdict.approved:
-                return "Blocked: setup vetoed by RiskEngine."
-            kb.record_decision(d, state["latest_regime"], status="APPROVED_DEMO")
-            return f"Approved demo trade {d.symbol} ({dossier_id[:8]})."
-
-        return await tg.handle_update(
-            update,
-            get_status_fn=_status,
-            get_scan_fn=_scan,
-            get_positions_fn=_positions,
-            trigger_kill_fn=_kill,
-            on_decision_fn=_decision,
-        )
+        return await tg.handle_update(update, **_tg_callbacks())
 
     @app.post("/api/backtest")
     async def run_backtest_endpoint(
@@ -841,7 +931,13 @@ def create_app(
                     source = hist_src
             except Exception:
                 pass
-        return await run_backtest(sym, bars, equity_usd=req.equity_usd, data_source=source)
+        return await run_backtest(
+            sym,
+            bars,
+            equity_usd=req.equity_usd,
+            data_source=source,
+            bidirectional=req.bidirectional,
+        )
 
     @app.post("/api/backup")
     async def backup_database(

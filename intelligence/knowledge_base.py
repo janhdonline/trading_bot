@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +11,26 @@ from core.schemas import TradeDossier, utc_now
 class KnowledgeBase:
     """SQLite WAL Empirical Knowledge Base, Shadow Tracker, and Loss Autopsy."""
 
-    def __init__(self, db_path: str | Path = "shared_state/quant.db") -> None:
+    def __init__(
+        self,
+        db_path: str | Path = "shared_state/quant.db",
+        audit_log_path: str | Path | None = None,
+    ) -> None:
         self.db_path = Path(db_path)
+        self.audit_log_path = (
+            Path(audit_log_path)
+            if audit_log_path
+            else self.db_path.parent / "decisions_audit.jsonl"
+        )
         init_db(self.db_path)
+
+    def _append_audit_log(self, payload: dict[str, Any]) -> None:
+        try:
+            self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.audit_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, default=str) + "\n")
+        except Exception:
+            pass
 
     def record_decision(
         self,
@@ -22,6 +40,7 @@ class KnowledgeBase:
     ) -> str:
         pos_usd = dossier.risk_verdict.position_size_usd if dossier.risk_verdict else 0.0
         risk_usd = dossier.risk_verdict.risk_amount_usd if dossier.risk_verdict else 0.0
+        created_at = utc_now().isoformat()
         with db_session(self.db_path) as conn:
             conn.execute(
                 """
@@ -46,9 +65,27 @@ class KnowledgeBase:
                     risk_usd,
                     dossier.confidence,
                     dossier.summary,
-                    utc_now().isoformat(),
+                    created_at,
                 ),
             )
+        self._append_audit_log(
+            {
+                "timestamp_utc": created_at,
+                "dossier_id": dossier.dossier_id,
+                "symbol": dossier.symbol,
+                "verdict": dossier.verdict,
+                "side": dossier.side,
+                "status": status,
+                "regime": regime,
+                "entry_price": dossier.entry_price,
+                "stop_loss": dossier.stop_loss,
+                "take_profit_1": dossier.take_profit_1,
+                "rr_ratio": dossier.rr_ratio,
+                "confluence_score": dossier.confluence_score,
+                "confidence": dossier.confidence,
+                "vetoes": dossier.risk_verdict.vetoes if dossier.risk_verdict else [],
+            }
+        )
         return dossier.dossier_id
 
     def update_outcomes(
@@ -107,7 +144,7 @@ class KnowledgeBase:
         current_prices: dict[str, float],
         now_utc: Any = None,
     ) -> int:
-        """Score +1h, +6h, and +24h outcomes for pending journal records."""
+        """Score +1h, +6h, and +24h directional outcomes for pending journal records."""
         from datetime import datetime, timezone
 
         now = now_utc or datetime.now(timezone.utc)
@@ -115,7 +152,7 @@ class KnowledgeBase:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
                 """
-                SELECT id, symbol, entry_price, created_at,
+                SELECT id, symbol, verdict, entry_price, created_at,
                        outcome_1h_pct, outcome_6h_pct, outcome_24h_pct
                 FROM trade_journal
                 WHERE outcome_24h_pct IS NULL
@@ -129,7 +166,8 @@ class KnowledgeBase:
                 continue
             created = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
             age_hours = (now - created).total_seconds() / 3600.0
-            pct = round(((price - entry) / entry) * 100.0, 2)
+            direction = -1.0 if "SHORT" in str(r["verdict"] or "").upper() else 1.0
+            pct = round(((price - entry) / entry) * 100.0 * direction, 2)
             o1 = pct if age_hours >= 1.0 and r["outcome_1h_pct"] is None else None
             o6 = pct if age_hours >= 6.0 and r["outcome_6h_pct"] is None else None
             o24 = pct if age_hours >= 24.0 and r["outcome_24h_pct"] is None else None
@@ -188,23 +226,26 @@ class KnowledgeBase:
         risk_usd: float,
         risk_pct: float,
         side: str = "LONG",
+        take_profit_2: float | None = None,
     ) -> dict[str, Any]:
         opened_at = utc_now().isoformat()
+        clean_side = "SHORT" if str(side).upper() == "SHORT" else "LONG"
         with db_session(self.db_path) as conn:
             conn.execute(
                 """
                 INSERT INTO demo_positions (
-                    id, symbol, side, entry_price, stop_loss, take_profit_1,
+                    id, symbol, side, entry_price, stop_loss, take_profit_1, take_profit_2,
                     qty, notional_usd, risk_usd, risk_pct, status, opened_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
                 """,
                 (
                     position_id,
                     symbol,
-                    side,
+                    clean_side,
                     entry_price,
                     stop_loss,
                     take_profit_1,
+                    take_profit_2,
                     qty,
                     notional_usd,
                     risk_usd,
@@ -215,10 +256,11 @@ class KnowledgeBase:
         return {
             "id": position_id,
             "symbol": symbol,
-            "side": side,
+            "side": clean_side,
             "entry_price": entry_price,
             "stop_loss": stop_loss,
             "take_profit_1": take_profit_1,
+            "take_profit_2": take_profit_2,
             "qty": qty,
             "notional_usd": notional_usd,
             "risk_usd": risk_usd,
@@ -235,6 +277,19 @@ class KnowledgeBase:
             ).fetchone()
         return round(float(row["heat"]) if row else 0.0, 6)
 
+    def get_directional_exposure(self, side: str) -> tuple[float, set[str]]:
+        """Return (same-direction open risk_pct, set of open symbols) for correlation guard."""
+        clean_side = "SHORT" if str(side).upper() == "SHORT" else "LONG"
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT symbol, side, risk_pct FROM demo_positions WHERE status = 'OPEN'"
+            ).fetchall()
+        same_dir_risk = sum(
+            float(r["risk_pct"]) for r in rows if str(r["side"] or "LONG").upper() == clean_side
+        )
+        symbols = {str(r["symbol"]) for r in rows}
+        return round(same_dir_risk, 6), symbols
+
     def list_open_positions(self, current_prices: dict[str, float]) -> list[dict[str, Any]]:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
@@ -246,8 +301,9 @@ class KnowledgeBase:
             mark = float(current_prices.get(item["symbol"], item["entry_price"]))
             entry = float(item["entry_price"])
             qty = float(item["qty"])
-            upnl_usd = round((mark - entry) * qty, 2)
-            upnl_pct = round(((mark - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+            direction = -1.0 if str(item.get("side") or "LONG").upper() == "SHORT" else 1.0
+            upnl_usd = round((mark - entry) * qty * direction, 2)
+            upnl_pct = round(((mark - entry) / entry) * 100.0 * direction, 2) if entry > 0 else 0.0
             item["mark_price"] = round(mark, 4)
             item["unrealized_pnl_usd"] = upnl_usd
             item["unrealized_pnl_pct"] = upnl_pct
@@ -264,8 +320,15 @@ class KnowledgeBase:
                 return None
             entry = float(row["entry_price"])
             qty = float(row["qty"])
-            pnl_usd = round((exit_price - entry) * qty, 2)
-            pnl_pct = round(((exit_price - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+            prev_pnl = float(row["realized_pnl_usd"] or 0.0)
+            direction = -1.0 if str(row["side"] or "LONG").upper() == "SHORT" else 1.0
+            runner_pnl = round((exit_price - entry) * qty * direction, 2)
+            total_pnl = round(prev_pnl + runner_pnl, 2)
+            pnl_pct = (
+                round(((exit_price - entry) / entry) * 100.0 * direction, 2)
+                if entry > 0
+                else 0.0
+            )
             closed_at = utc_now().isoformat()
             conn.execute(
                 """
@@ -273,14 +336,15 @@ class KnowledgeBase:
                 SET status = 'CLOSED', exit_price = ?, realized_pnl_usd = ?, closed_at = ?
                 WHERE id = ?
                 """,
-                (exit_price, pnl_usd, closed_at, position_id),
+                (exit_price, total_pnl, closed_at, position_id),
             )
         self.update_outcomes(position_id, outcome_24h_pct=pnl_pct)
         return {
             "id": position_id,
             "symbol": row["symbol"],
+            "side": str(row["side"] or "LONG"),
             "exit_price": exit_price,
-            "realized_pnl_usd": pnl_usd,
+            "realized_pnl_usd": total_pnl,
             "realized_pnl_pct": pnl_pct,
             "status": "CLOSED",
         }

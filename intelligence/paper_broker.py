@@ -24,10 +24,15 @@ class PaperBroker:
         self.max_daily_loss_pct = max_daily_loss_pct
         init_db(self.kb.db_path)
 
-    def process_price_ticks(self, current_prices: dict[str, float]) -> dict[str, Any]:
-        """Check all OPEN demo positions against live prices and execute SL/TP1/TP2 rules."""
+    def process_price_ticks(
+        self,
+        current_prices: dict[str, float],
+        atr_by_symbol: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """Check all OPEN demo positions (LONG & SHORT) and execute SL/TP1/Trail/TP2 rules."""
         events: list[dict[str, Any]] = []
         open_positions = self.kb.list_open_positions(current_prices)
+        atr_map = atr_by_symbol or {}
 
         for pos in open_positions:
             sym = pos["symbol"]
@@ -36,24 +41,34 @@ class PaperBroker:
                 continue
 
             pos_id = pos["id"]
+            side = str(pos.get("side") or "LONG").upper()
+            is_short = side == "SHORT"
+            direction = -1.0 if is_short else 1.0
             entry = float(pos["entry_price"])
             sl = float(pos["stop_loss"])
             tp1 = float(pos["take_profit_1"])
-            tp2 = float(pos.get("take_profit_2") or (entry + abs(tp1 - entry) * 1.5))
+            default_tp2 = (
+                max(0.0001, entry - abs(tp1 - entry) * 1.5)
+                if is_short
+                else entry + abs(tp1 - entry) * 1.5
+            )
+            tp2 = float(pos.get("take_profit_2") or default_tp2)
             tp1_hit = int(pos.get("tp1_hit") or 0)
             qty = float(pos["qty"])
 
             # 1. Stop-Loss hit (checked first for conservative realism)
-            if price <= sl:
+            sl_hit = (price >= sl) if is_short else (price <= sl)
+            if sl_hit:
                 closed = self.kb.close_demo_position(pos_id, exit_price=sl)
                 if closed:
                     events.append({"event": "STOP_LOSS_HIT", **closed})
                 continue
 
             # 2. TP1 hit (first time) -> Book 50% profit, move SL to Breakeven, free portfolio heat
-            if not tp1_hit and price >= tp1:
+            tp1_reached = (price <= tp1) if is_short else (price >= tp1)
+            if not tp1_hit and tp1_reached:
                 half_qty = qty / 2.0
-                booked_pnl = round((tp1 - entry) * half_qty, 2)
+                booked_pnl = round((tp1 - entry) * half_qty * direction, 2)
                 with db_session(self.kb.db_path) as conn:
                     conn.execute(
                         """
@@ -82,14 +97,39 @@ class PaperBroker:
                         "event": "TP1_PARTIAL_BREAKEVEN",
                         "id": pos_id,
                         "symbol": sym,
+                        "side": side,
                         "booked_pnl_usd": booked_pnl,
                         "new_stop_loss": entry,
                     }
                 )
                 continue
 
-            # 3. TP2 hit after TP1 -> Close remaining 50% runner
-            if tp1_hit and price >= tp2:
+            # 3. ATR Trailing Stop ratchet for active runner after TP1
+            atr = float(atr_map.get(sym, 0.0))
+            if tp1_hit and atr > 0:
+                trail_sl = round(price + 1.5 * atr, 4) if is_short else round(price - 1.5 * atr, 4)
+                improved = (trail_sl < sl) if is_short else (trail_sl > sl)
+                if improved:
+                    with db_session(self.kb.db_path) as conn:
+                        conn.execute(
+                            "UPDATE demo_positions SET stop_loss = ? "
+                            "WHERE id = ? AND status = 'OPEN'",
+                            (trail_sl, pos_id),
+                        )
+                    sl = trail_sl
+                    events.append(
+                        {
+                            "event": "ATR_TRAIL_UPDATE",
+                            "id": pos_id,
+                            "symbol": sym,
+                            "side": side,
+                            "new_stop_loss": trail_sl,
+                        }
+                    )
+
+            # 4. TP2 hit after TP1 -> Close remaining 50% runner
+            tp2_reached = (price <= tp2) if is_short else (price >= tp2)
+            if tp1_hit and tp2_reached:
                 with db_session(self.kb.db_path) as conn:
                     row = conn.execute(
                         "SELECT COALESCE(realized_pnl_usd, 0.0) AS prev FROM demo_positions "
@@ -97,7 +137,7 @@ class PaperBroker:
                         (pos_id,),
                     ).fetchone()
                     prev_pnl = float(row["prev"]) if row else 0.0
-                runner_pnl = round((tp2 - entry) * qty, 2)
+                runner_pnl = round((tp2 - entry) * qty * direction, 2)
                 total_pnl = round(prev_pnl + runner_pnl, 2)
                 now_iso = datetime.now(timezone.utc).isoformat()
                 with db_session(self.kb.db_path) as conn:
@@ -112,13 +152,16 @@ class PaperBroker:
                         """,
                         (tp2, total_pnl, now_iso, pos_id),
                     )
-                pnl_pct = round(((tp2 - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+                pnl_pct = (
+                    round(((tp2 - entry) / entry) * 100.0 * direction, 2) if entry > 0 else 0.0
+                )
                 self.kb.update_outcomes(pos_id, outcome_24h_pct=pnl_pct)
                 events.append(
                     {
                         "event": "TP2_FULL_EXIT",
                         "id": pos_id,
                         "symbol": sym,
+                        "side": side,
                         "total_realized_pnl_usd": total_pnl,
                     }
                 )

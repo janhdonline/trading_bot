@@ -33,6 +33,7 @@ class FactBuilder:
         macro_active = False
         macro_name: str | None = None
         rr_ratio = 0.0
+        atr_14 = 0.0
         supports: list[float] = []
         resistances: list[float] = []
 
@@ -47,6 +48,8 @@ class FactBuilder:
                     supports.append(float(sig.metrics["support"]))
                 if "resistance" in sig.metrics:
                     resistances.append(float(sig.metrics["resistance"]))
+            elif sig.module_id == "ta_indicators" and sig.ok:
+                atr_14 = float(sig.metrics.get("atr", 0.0))
 
         sanitized_news = wrap_untrusted_feed(raw_headlines or [], max_items=10)
 
@@ -90,5 +93,7 @@ class FactBuilder:
             total_plugins=confluence.total_plugins,
             confluence_passed=confluence.passed,
             confluence_reasons=confluence.reasons,
+            recommended_side=confluence.side,
+            atr_14=atr_14,
             brier_score=brier_score,
         )

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ApexQuantLab v4.0 — Real-Data Quant Terminal</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v4.0 Real-Data Pro Trading Terminal (Demo Mode)" />
+  <title>ApexQuantLab v5.0 — Bidirectional Quant Terminal</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v5.0 Bidirectional Real-Data Pro Trading Terminal (Demo Mode)" />
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -73,17 +73,34 @@
     .dot.live { background: var(--green); }
 
     /* Navigation Tabs */
-    nav {
+    nav.top-nav {
       display: flex; gap: 4px; padding: 8px 18px; background: #0a0f18;
       border-bottom: 1px solid var(--border); overflow-x: auto;
     }
-    nav button {
+    nav.top-nav button {
       background: transparent; border: none; color: var(--muted);
       padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12.5px;
       font-weight: 500; white-space: nowrap; transition: background 0.15s, color 0.15s;
     }
-    nav button:hover { color: var(--text); background: rgba(255,255,255,0.03); }
-    nav button.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+    nav.top-nav button:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+    nav.top-nav button.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+
+    /* Mobile Fixed Bottom Tab Bar */
+    .mobile-nav {
+      display: none;
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 90;
+      background: rgba(14, 19, 30, 0.96); backdrop-filter: blur(10px);
+      border-top: 1px solid var(--border-strong);
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    }
+    .mobile-nav button {
+      background: transparent; border: none; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 2px; padding: 6px 2px; font-size: 10px; font-weight: 600; cursor: pointer; border-radius: 6px;
+    }
+    .mobile-nav button .m-ico { font-size: 14px; line-height: 1; }
+    .mobile-nav button.active { color: #93c5fd; background: var(--blue-soft); }
 
     main { padding: 14px 18px 28px; max-width: 1520px; margin: 0 auto; }
     .tab { display: none; }
@@ -112,7 +129,13 @@
     .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; }
     .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     @media (max-width: 1024px) { .workspace { grid-template-columns: 1fr; } }
-    @media (max-width: 640px) { .two-col { grid-template-columns: 1fr; } header { padding: 10px 12px; } main { padding: 10px 12px; } }
+    @media (max-width: 640px) {
+      .two-col { grid-template-columns: 1fr; }
+      header { padding: 10px 12px; }
+      main { padding: 10px 12px 76px; }
+      nav.top-nav { display: none; }
+      .mobile-nav { display: grid; }
+    }
 
     .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
     .panel + .panel { margin-top: 14px; }
@@ -126,13 +149,15 @@
       font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer;
     }
     .seg-btn.active { background: var(--surface-2); color: var(--text); }
+    .seg-btn.active-long { background: var(--green-soft); color: var(--green); }
+    .seg-btn.active-short { background: var(--red-soft); color: var(--red); }
     .chip-toggle {
       background: var(--bg); border: 1px solid var(--border); color: var(--muted);
       padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 5px; cursor: pointer;
     }
     .chip-toggle.on { border-color: var(--blue); color: #93c5fd; background: var(--blue-soft); }
     #chart-box { width: 100%; height: 420px; border-radius: 6px; overflow: hidden; }
-    @media (max-width: 640px) { #chart-box { height: 320px; } }
+    @media (max-width: 640px) { #chart-box { height: 300px; } }
 
     /* Visual L2 Depth Bar */
     .l2-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
@@ -143,7 +168,8 @@
 
     /* Verdict & Circular Gauge */
     .verdict-row { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 8px; margin-bottom: 12px; background: var(--surface-2); border: 1px solid var(--border-strong); }
-    .verdict-row.buy { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.4); }
+    .verdict-row.buy { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.45); }
+    .verdict-row.short { background: rgba(239, 68, 68, 0.13); border-color: rgba(239, 68, 68, 0.55); }
     .verdict-row.trap { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.4); }
     .verdict-row.wait { background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.32); }
     .gauge-box { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
@@ -223,7 +249,7 @@
     <div class="hdr-left">
       <div class="logo">
         <h1>ApexQuantLab</h1>
-        <span class="tag blue">v4.0</span>
+        <span class="tag blue">v5.0</span>
         <span class="tag green">DEMO</span>
       </div>
       <div class="hero-ticker">
@@ -235,19 +261,20 @@
 
     <div class="hdr-right">
       <span id="acct-tag" class="tag mono" title="Live Demo Equity & Daily PnL (-2.0% Auto Kill-Switch)">EQ: $10,000 | DAY: +0.00%</span>
-      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50%)">
+      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Same-Dir Cap: 1.50%)">
         <div class="heat-top"><span>Portfolio Heat</span><span id="heat-label" class="mono">0.00% / 2.50%</span></div>
         <div class="heat-track"><div id="heat-fill" class="heat-fill" style="width:0%"></div></div>
       </div>
       <span id="kill-tag" class="tag green">KS: ACTIVE</span>
       <span id="ai-tag" class="tag">AI: SAFE_HOLD</span>
+      <span id="ws-tag" class="tag">WS: REST</span>
       <span class="sse-dot"><span id="sse-dot" class="dot"></span><span id="sse-label">SSE</span></span>
       <button class="btn sm" id="btn-scan-all">Scan All 5 Pairs</button>
       <button class="btn ghost sm" id="btn-sync">Sync Live</button>
     </div>
   </header>
 
-  <nav>
+  <nav class="top-nav">
     <button class="active" data-tab="hub">Decision Terminal</button>
     <button data-tab="news">News &amp; Macro</button>
     <button data-tab="plugins">Plugin Store</button>
@@ -329,7 +356,13 @@
           </div>
 
           <div class="calc-box">
-            <div class="checklist-title">Interactive Risk &amp; Position Calculator (Hard Cap 0.5%–1.0%)</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+              <div class="checklist-title" style="margin:0;">Risk &amp; Sizing Calculator (0.5%–1.0% | Dir Cap 2.0%)</div>
+              <div class="seg-group" id="side-group">
+                <button class="seg-btn active-long" data-side="LONG" type="button">LONG</button>
+                <button class="seg-btn" data-side="SHORT" type="button">SHORT</button>
+              </div>
+            </div>
             <div class="calc-controls">
               <div>
                 <label>Demo Equity (USD)</label>
@@ -353,7 +386,7 @@
 
           <div class="btn-row" style="margin-bottom:12px;">
             <button class="btn" id="btn-analyze">Deep Analyze (6-Layer)</button>
-            <button class="btn green" id="btn-open-pos">Open Demo Position</button>
+            <button class="btn green" id="btn-open-pos">Open Demo LONG</button>
             <button class="btn ghost" id="btn-reject">Shadow Reject</button>
           </div>
           <div class="status-msg" id="hub-status" style="margin-top:0;margin-bottom:10px;"></div>
@@ -432,7 +465,7 @@
         </div>
 
         <div class="panel">
-          <div class="panel-hdr"><span class="panel-title">Exchange &amp; Telegram Sync (Fernet Encrypted)</span></div>
+          <div class="panel-hdr"><span class="panel-title">Exchange &amp; Telegram Sync (Fernet Encrypted • Auto Long-Polling)</span></div>
           <label>Demo Exchange Provider</label>
           <select id="exchange-provider">
             <option value="bybit_demo">Bybit V5 Demo (enable_demo_trading)</option>
@@ -459,9 +492,9 @@
     <section id="tab-journal" class="tab">
       <div class="panel">
         <div class="panel-hdr">
-          <span class="panel-title">Walk-Forward OOS &amp; 500x Monte Carlo Stress Lab (0.06%/side Fees + 0.03% Slippage)</span>
+          <span class="panel-title">Bidirectional Walk-Forward OOS &amp; 500x Monte Carlo Lab (EMA200 + 1.8x ATR + Fees/Slip)</span>
           <div class="btn-row">
-            <button class="btn sm" id="btn-backtest-real">Run Real-History Backtest (1,500h + MC)</button>
+            <button class="btn sm" id="btn-backtest-real">Run 6-Month Bidirectional (4,300h + MC)</button>
             <button class="btn ghost sm" id="btn-backtest">Quick Window Test</button>
             <button class="btn ghost sm" id="btn-eval-journal">Score Pending Outcomes</button>
             <button class="btn ghost sm" id="btn-backup-db">Backup DB Now</button>
@@ -481,19 +514,31 @@
     </section>
   </main>
 
+  <nav class="mobile-nav" aria-label="Mobile Navigation">
+    <button class="active" data-tab="hub"><span class="m-ico">⚡</span><span>Terminal</span></button>
+    <button data-tab="news"><span class="m-ico">📰</span><span>Macro</span></button>
+    <button data-tab="plugins"><span class="m-ico">🧩</span><span>Plugins</span></button>
+    <button data-tab="settings"><span class="m-ico">🔑</span><span>APIs</span></button>
+    <button data-tab="journal"><span class="m-ico">📊</span><span>Lab</span></button>
+  </nav>
+
   <script>
     const headersJson = { 'Content-Type': 'application/json', 'X-Requested-With': 'quant-ui' };
     let chart, candleSeries, volSeries, ema20Series, ema50Series, vwapSeries;
     let priceLines = [], settingsHydrated = false, sseSource = null, lastState = null;
+    let selectedSide = 'LONG';
     const overlays = { ema20: true, ema50: true, vwap: true, vol: true };
 
-    document.querySelectorAll('nav button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+    function switchTab(tabId) {
+      document.querySelectorAll('nav button[data-tab]').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tabId);
       });
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      const target = document.getElementById('tab-' + tabId);
+      if (target) target.classList.add('active');
+    }
+    document.querySelectorAll('nav button[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
     const PRESETS = {
@@ -518,14 +563,44 @@
       return '$' + n.toFixed(4);
     }
 
+    function setSelectedSide(side) {
+      selectedSide = (side === 'SHORT') ? 'SHORT' : 'LONG';
+      document.querySelectorAll('#side-group .seg-btn').forEach(b => {
+        b.classList.remove('active-long', 'active-short');
+        if (b.dataset.side === selectedSide) {
+          b.classList.add(selectedSide === 'SHORT' ? 'active-short' : 'active-long');
+        }
+      });
+      const openBtn = document.getElementById('btn-open-pos');
+      if (openBtn) {
+        openBtn.textContent = selectedSide === 'SHORT' ? 'Open Demo SHORT' : 'Open Demo LONG';
+        openBtn.className = 'btn ' + (selectedSide === 'SHORT' ? 'red' : 'green');
+      }
+      updateCalculatorPreview();
+    }
+    document.querySelectorAll('#side-group .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => setSelectedSide(btn.dataset.side));
+    });
+
     function updateCalculatorPreview() {
       if (!lastState) return;
       const d = lastState.dossier || {};
       const candles = lastState.candles || [];
       const curPx = candles.length ? candles[candles.length - 1].close : 0;
+      const isShort = selectedSide === 'SHORT';
       const entry = (d.symbol === lastState.symbol && d.entry_price > 0) ? d.entry_price : curPx;
-      const sl = (d.symbol === lastState.symbol && d.stop_loss > 0) ? d.stop_loss : entry * 0.98;
-      const tp1 = (d.symbol === lastState.symbol && d.take_profit_1 > 0) ? d.take_profit_1 : entry + Math.abs(entry - sl) * 2.2;
+      let sl, tp1;
+      if (d.symbol === lastState.symbol && d.stop_loss > 0 && ((isShort && d.stop_loss > entry) || (!isShort && d.stop_loss < entry))) {
+        sl = d.stop_loss;
+      } else {
+        sl = isShort ? entry * 1.02 : entry * 0.98;
+      }
+      if (d.symbol === lastState.symbol && d.take_profit_1 > 0 && ((isShort && d.take_profit_1 < entry) || (!isShort && d.take_profit_1 > entry))) {
+        tp1 = d.take_profit_1;
+      } else {
+        const dist = Math.abs(entry - sl);
+        tp1 = isShort ? Math.max(entry * 0.1, entry - dist * 2.2) : entry + dist * 2.2;
+      }
       const eq = Math.max(100, Number(document.getElementById('equity-input').value) || 10000);
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const riskUsd = eq * rPct;
@@ -546,7 +621,7 @@
       document.getElementById('rr-reward-bar').style.width = (100 - riskShare).toFixed(1) + '%';
 
       document.getElementById('sizing-grid').innerHTML = [
-        ['Entry', fmtPx(entry)],
+        [selectedSide + ' Entry', fmtPx(entry)],
         ['Stop Loss', fmtPx(sl)],
         ['TP1 Target', fmtPx(tp1)],
         ['R:R Ratio', '1:' + rr.toFixed(2)],
@@ -628,12 +703,14 @@
       priceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch (_) {} });
       priceLines = [];
       if (dossier && dossier.symbol === (lastState?.symbol || '') && dossier.entry_price > 0) {
-        priceLines.push(candleSeries.createPriceLine({ price: dossier.entry_price, color: '#3b82f6', lineWidth: 1, lineStyle: 2, title: 'ENTRY' }));
+        const isShort = dossier.side === 'SHORT' || dossier.stop_loss > dossier.entry_price;
+        const pfx = isShort ? 'SHORT ' : '';
+        priceLines.push(candleSeries.createPriceLine({ price: dossier.entry_price, color: '#3b82f6', lineWidth: 1, lineStyle: 2, title: pfx + 'ENTRY' }));
         if (dossier.stop_loss > 0) {
-          priceLines.push(candleSeries.createPriceLine({ price: dossier.stop_loss, color: '#ef4444', lineWidth: 1.5, lineStyle: 1, title: 'SL' }));
+          priceLines.push(candleSeries.createPriceLine({ price: dossier.stop_loss, color: '#ef4444', lineWidth: 1.5, lineStyle: 1, title: pfx + 'SL' }));
         }
         if (dossier.take_profit_1 > 0) {
-          priceLines.push(candleSeries.createPriceLine({ price: dossier.take_profit_1, color: '#10b981', lineWidth: 1.5, lineStyle: 1, title: 'TP1' }));
+          priceLines.push(candleSeries.createPriceLine({ price: dossier.take_profit_1, color: '#10b981', lineWidth: 1.5, lineStyle: 1, title: pfx + 'TP1' }));
         }
       }
       chart.timeScale().fitContent();
@@ -693,6 +770,9 @@
       ksTag.textContent = 'KS: ' + st.kill_switch;
       ksTag.className = 'tag ' + (st.kill_switch === 'ACTIVE' ? 'green' : 'red');
       document.getElementById('ai-tag').textContent = 'AI: ' + (st.ai_status === 'ACTIVE' ? 'ACTIVE' : 'SAFE_HOLD');
+      const wsTag = document.getElementById('ws-tag');
+      wsTag.textContent = st.ws_connected ? 'WS: LIVE' : 'WS: REST';
+      wsTag.className = 'tag ' + (st.ws_connected ? 'green' : '');
       document.getElementById('sync-src').textContent = st.sync_source;
 
       document.querySelectorAll('#tf-group .seg-btn').forEach(b => {
@@ -704,7 +784,7 @@
         const isAct = item.symbol === st.symbol;
         const c = Number(item.change_24h_pct || 0);
         const sc = Number(item.confluence_score || 0);
-        const badgeCls = item.passed ? 'green' : (sc >= 75 ? 'amber' : '');
+        const badgeCls = item.passed ? (item.recommended_side === 'SHORT' ? 'red' : 'green') : (sc >= 75 ? 'amber' : '');
         return `<div class="scan-card ${isAct ? 'active' : ''}" onclick="selectPair('${esc(item.symbol)}')">
           <div class="scan-top"><span class="scan-sym">${esc(item.symbol.replace('/USDT',''))}</span><span class="tag ${badgeCls}">${esc(item.verdict_hint)}</span></div>
           <div class="scan-mid"><span class="scan-px mono">${fmtPx(item.price)}</span><span class="mono ${c >= 0 ? 'pos' : 'neg'}" style="font-size:11px;">${c >= 0 ? '+' : ''}${c.toFixed(2)}%</span></div>
@@ -730,13 +810,20 @@
       document.getElementById('gauge-num').textContent = score.toFixed(0);
       const arc = document.getElementById('gauge-arc');
       arc.setAttribute('stroke-dashoffset', (169.6 * (1 - Math.min(100, score) / 100)).toFixed(1));
-      arc.setAttribute('stroke', score >= 85 ? '#10b981' : (score >= 65 ? '#f59e0b' : '#ef4444'));
+      arc.setAttribute('stroke', score >= 85 ? (cf.recommended_side === 'SHORT' ? '#ef4444' : '#10b981') : (score >= 65 ? '#f59e0b' : '#ef4444'));
 
       const vCard = document.getElementById('verdict-card');
       const vTxt = d.verdict || 'WAIT — NO CLEAR EDGE';
-      vCard.className = 'verdict-row ' + (vTxt.includes('A+') ? 'buy' : (vTxt.includes('TRAP') ? 'trap' : 'wait'));
+      const vCls = vTxt.includes('SHORT') ? 'short' : (vTxt.includes('A+') ? 'buy' : (vTxt.includes('TRAP') ? 'trap' : 'wait'));
+      vCard.className = 'verdict-row ' + vCls;
       document.getElementById('verdict-title').textContent = vTxt;
       document.getElementById('dossier-summary').textContent = d.summary || '';
+
+      if (d.symbol === st.symbol && (d.side === 'SHORT' || cf.mtf_alignment === 'ALIGNED_BEAR')) {
+        setSelectedSide('SHORT');
+      } else if (d.symbol === st.symbol && d.side === 'LONG') {
+        setSelectedSide('LONG');
+      }
 
       const reasons = cf.reasons && cf.reasons.length ? cf.reasons : ['Run Deep Analyze to evaluate all 6 layers.'];
       document.getElementById('missing-list').innerHTML = reasons.map(r =>
@@ -779,13 +866,14 @@
       const positions = st.open_positions || [];
       document.getElementById('pos-count').textContent = positions.length + ' Open';
       if (!positions.length) {
-        document.getElementById('positions-wrap').innerHTML = '<div style="font-size:12px;color:var(--muted);">No active demo positions. Use Open Demo Position after analyzing a setup.</div>';
+        document.getElementById('positions-wrap').innerHTML = '<div style="font-size:12px;color:var(--muted);">No active demo positions. Use Open Demo LONG / SHORT after analyzing a setup.</div>';
       } else {
         document.getElementById('positions-wrap').innerHTML = `<table><thead><tr><th>Pair</th><th>Entry / Mark</th><th>SL / TP1</th><th>Size / Risk</th><th>Unrealized PnL</th><th></th></tr></thead><tbody>` +
           positions.map(p => {
             const pCls = p.unrealized_pnl_usd >= 0 ? 'pos' : 'neg';
+            const sideCls = p.side === 'SHORT' ? 'red' : 'green';
             return `<tr>
-              <td><strong>${esc(p.symbol)}</strong> <span class="tag green">${esc(p.side)}</span></td>
+              <td><strong>${esc(p.symbol)}</strong> <span class="tag ${sideCls}">${esc(p.side)}</span></td>
               <td class="mono">${fmtPx(p.entry_price)}<br/><span style="color:var(--muted);">${fmtPx(p.mark_price)}</span></td>
               <td class="mono"><span class="neg">${fmtPx(p.stop_loss)}</span><br/><span class="pos">${fmtPx(p.take_profit_1)}</span></td>
               <td class="mono">$${Number(p.notional_usd).toFixed(0)}<br/><span style="color:var(--muted);">${(p.risk_pct * 100).toFixed(2)}% ($${p.risk_usd})</span></td>
@@ -923,11 +1011,11 @@
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const r = await fetch('/api/positions/open', {
         method: 'POST', headers: headersJson, credentials: 'same-origin',
-        body: JSON.stringify({ symbol: sym, equity_usd: eq, risk_pct: rPct }),
+        body: JSON.stringify({ symbol: sym, side: selectedSide, equity_usd: eq, risk_pct: rPct }),
       });
       const d = await r.json();
       document.getElementById('hub-status').textContent = r.ok
-        ? `Opened Demo LONG ${d.position.symbol} ($${d.position.notional_usd} size | ${(d.portfolio_heat_pct*100).toFixed(2)}% heat)`
+        ? `Opened Demo ${d.position.side} ${d.position.symbol} ($${d.position.notional_usd} size | ${(d.portfolio_heat_pct*100).toFixed(2)}% heat)`
         : (d.detail || 'Blocked by RiskEngine');
       await refreshState();
     };
@@ -1030,22 +1118,24 @@
       const sym = lastState?.symbol || 'BTC/USDT';
       const eq = Number(document.getElementById('equity-input').value) || 10000;
       document.getElementById('bt-status').textContent = useRealHistory
-        ? `Fetching real Binance historical candles & running 500x Monte Carlo for ${sym}...`
-        : `Running Walk-Forward test on ${sym}...`;
+        ? `Running 6-month (4,300h) Bidirectional LONG+SHORT + 500x Monte Carlo for ${sym}...`
+        : `Running Quick Bidirectional Walk-Forward on ${sym}...`;
       const r = await fetch('/api/backtest', {
         method: 'POST', headers: headersJson, credentials: 'same-origin',
-        body: JSON.stringify({ symbol: sym, equity_usd: eq, use_real_history: useRealHistory, total_bars: 1500 }),
+        body: JSON.stringify({ symbol: sym, equity_usd: eq, use_real_history: useRealHistory, total_bars: 4300, bidirectional: true }),
       });
       const d = await r.json();
+      const ls = d.long_stats || { trades: 0, win_rate_pct: 0, profit_factor: 0 };
+      const ss = d.short_stats || { trades: 0, win_rate_pct: 0, profit_factor: 0 };
       document.getElementById('bt-status').textContent =
-        `Walk-Forward (${d.symbol} | ${d.data_source} | ${d.bars_tested} bars | ${d.fee_model}): ` +
+        `${d.mode || 'BIDIRECTIONAL'} (${d.symbol} | ${d.data_source} | ${d.bars_tested} bars | ${d.fee_model}): ` +
         `${d.trades_simulated} trades (${d.oos_trades} OOS) | MC P95 DD=${d.monte_carlo_p95_dd_pct}%`;
       document.getElementById('bt-kpis').innerHTML = [
         ['Bars Tested', d.bars_tested],
         ['Trades (OOS)', `${d.trades_simulated} (${d.oos_trades})`],
-        ['Win Rate', (d.metrics?.win_rate_pct ?? 0) + '%'],
-        ['Profit Factor', d.profit_factor],
-        ['OOS Exp', d.oos_expectancy_pct + '%'],
+        ['LONG (WR / PF)', `${ls.trades}t · ${ls.win_rate_pct}% · ${ls.profit_factor}`],
+        ['SHORT (WR / PF)', `${ss.trades}t · ${ss.win_rate_pct}% · ${ss.profit_factor}`],
+        ['OOS Exp', (d.oos_expectancy_pct >= 0 ? '+' : '') + d.oos_expectancy_pct + '%'],
         ['MC P95 DD', d.monte_carlo_p95_dd_pct + '%'],
         ['Max Loss Streak', d.max_consecutive_losses],
         ['Ending Equity', '$' + Number(d.ending_equity_usd || eq).toLocaleString()],
@@ -1053,8 +1143,8 @@
       renderEquityCurve(d.equity_curve || []);
       const trades = d.trades || [];
       document.getElementById('bt-trades-wrap').innerHTML = trades.length
-        ? `<table><thead><tr><th>Split</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Equity Impact %</th></tr></thead><tbody>` +
-          trades.map(t => `<tr><td><span class="tag ${t.split === 'OOS' ? 'blue' : ''}">${esc(t.split)}</span></td><td class="mono">${fmtPx(t.entry_price)}</td><td class="mono">${fmtPx(t.exit_price)}</td><td>${esc(t.exit_reason)}</td><td class="mono ${t.pnl_pct >= 0 ? 'pos' : 'neg'}">${t.pnl_pct >= 0 ? '+' : ''}${t.pnl_pct}%</td></tr>`).join('') +
+        ? `<table><thead><tr><th>Split</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Equity Impact %</th></tr></thead><tbody>` +
+          trades.map(t => `<tr><td><span class="tag ${t.split === 'OOS' ? 'blue' : ''}">${esc(t.split)}</span></td><td><span class="tag ${t.side === 'SHORT' ? 'red' : 'green'}">${esc(t.side || 'LONG')}</span></td><td class="mono">${fmtPx(t.entry_price)}</td><td class="mono">${fmtPx(t.exit_price)}</td><td>${esc(t.exit_reason)}</td><td class="mono ${t.pnl_pct >= 0 ? 'pos' : 'neg'}">${t.pnl_pct >= 0 ? '+' : ''}${t.pnl_pct}%</td></tr>`).join('') +
           `</tbody></table>`
         : '';
     }
@@ -1085,6 +1175,11 @@
             const msg = JSON.parse(ev.data);
             if (msg.price && lastState && msg.symbol === lastState.symbol) {
               document.getElementById('hdr-price').textContent = fmtPx(msg.price);
+            }
+            if (typeof msg.ws_connected === 'boolean') {
+              const wt = document.getElementById('ws-tag');
+              wt.textContent = msg.ws_connected ? 'WS: LIVE' : 'WS: REST';
+              wt.className = 'tag ' + (msg.ws_connected ? 'green' : '');
             }
           } catch (_) {}
         };

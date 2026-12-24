@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from core.schemas import PluginSignal
 
@@ -22,10 +23,11 @@ class ConfluenceResult:
     mtf_alignment: str
     passed: bool
     reasons: list[str]
+    side: Literal["LONG", "SHORT", "NONE"] = "NONE"
 
 
 class ConfluenceGate:
-    """High-selectivity quantitative gate that abstains (WAIT) unless uncorrelated layers align."""
+    """Bidirectional high-selectivity gate: LONG in bull, SHORT in bear, WAIT in chop."""
 
     def __init__(
         self,
@@ -52,60 +54,133 @@ class ConfluenceGate:
                 mtf_alignment="NEUTRAL",
                 passed=False,
                 reasons=["No healthy plugin signals available"],
+                side="NONE",
             )
 
-        weighted_sum = 0.0
+        long_weighted = 0.0
+        short_weighted = 0.0
         total_w = 0.0
-        vetoes: list[str] = []
+        long_vetoes: list[str] = []
+        short_vetoes: list[str] = []
         mtf_alignment = "NEUTRAL"
         regime_quality = "TRANSITION"
 
         for sig in ok_signals:
             w = self.weights.get(sig.module_id, 0.15)
-            weighted_sum += sig.score * w
+            long_weighted += sig.score * w
+            if sig.bias == "BEARISH":
+                short_contrib = max(sig.score, 100.0 - sig.score)
+            elif sig.bias == "BULLISH":
+                short_contrib = 100.0 - sig.score
+            else:
+                short_contrib = sig.score
+            short_weighted += short_contrib * w
             total_w += w
+
             if sig.veto_reason:
-                vetoes.append(f"{sig.module_id}:{sig.veto_reason}")
+                if sig.veto_reason != "VETO_CROWDED_SHORT_FUNDING":
+                    long_vetoes.append(f"{sig.module_id}:{sig.veto_reason}")
+                if sig.veto_reason != "VETO_CROWDED_FUNDING":
+                    short_vetoes.append(f"{sig.module_id}:{sig.veto_reason}")
             if sig.module_id == "ta_indicators":
                 mtf_alignment = str(sig.metrics.get("mtf_alignment", "NEUTRAL"))
             if sig.module_id == "ml_regime_calibrator":
                 regime_quality = str(sig.metrics.get("regime_quality", "TRANSITION"))
 
-        score = round(weighted_sum / total_w, 2) if total_w > 0 else 0.0
-        aligned = sum(1 for s in ok_signals if s.bias == "BULLISH" and s.score >= 60.0)
+        long_score = round(long_weighted / total_w, 2) if total_w > 0 else 0.0
+        short_score = round(short_weighted / total_w, 2) if total_w > 0 else 0.0
+        long_aligned = sum(1 for s in ok_signals if s.bias == "BULLISH" and s.score >= 60.0)
+        short_aligned = sum(
+            1 for s in ok_signals if s.bias == "BEARISH" and (s.score <= 40.0 or s.score >= 60.0)
+        )
 
-        reasons: list[str] = []
-        if vetoes:
-            reasons.append(f"Plugin veto active: {', '.join(vetoes)}")
-        if mtf_alignment in ("COUNTER_TREND", "ALIGNED_BEAR"):
-            reasons.append(f"MTF misaligned ({mtf_alignment})")
-        if regime_quality == "CHOP_NOISE":
-            reasons.append("Regime calibrator flagged CHOP_NOISE")
-        if aligned < self.min_aligned_plugins:
-            reasons.append(
-                f"Only {aligned}/{len(ok_signals)} plugins aligned "
-                f"(need >= {self.min_aligned_plugins})"
-            )
-        if score < self.min_score:
-            reasons.append(f"Confluence score {score:.1f} < threshold {self.min_score:.1f}")
-        if similar_case_count >= 5 and similar_case_hit_rate is not None:
-            if similar_case_hit_rate < 45.0:
-                reasons.append(
-                    f"Negative historical regime hit-rate ({similar_case_hit_rate:.1f}% "
-                    f"across {similar_case_count} cases)"
+        def _check_side(
+            side_name: str,
+            side_score: float,
+            side_aligned: int,
+            side_vetoes: list[str],
+            disallowed_mtf: tuple[str, ...],
+        ) -> list[str]:
+            errs: list[str] = []
+            if side_vetoes:
+                errs.append(f"Plugin veto active: {', '.join(side_vetoes)}")
+            if mtf_alignment in disallowed_mtf:
+                errs.append(f"MTF misaligned for {side_name} ({mtf_alignment})")
+            if regime_quality == "CHOP_NOISE":
+                errs.append("Regime calibrator flagged CHOP_NOISE")
+            if side_aligned < self.min_aligned_plugins:
+                errs.append(
+                    f"Only {side_aligned}/{len(ok_signals)} plugins aligned for {side_name} "
+                    f"(need >= {self.min_aligned_plugins})"
                 )
+            if side_score < self.min_score:
+                errs.append(
+                    f"Confluence score {side_score:.1f} < threshold {self.min_score:.1f}"
+                )
+            if similar_case_count >= 5 and similar_case_hit_rate is not None:
+                if similar_case_hit_rate < 45.0:
+                    errs.append(
+                        f"Negative historical regime hit-rate ({similar_case_hit_rate:.1f}% "
+                        f"across {similar_case_count} cases)"
+                    )
+            return errs
 
-        passed = len(reasons) == 0
-        if passed:
-            reasons.append(
-                f"A+ Confluence passed ({score:.1f}/100, {aligned}/{len(ok_signals)} aligned)"
+        long_reasons = _check_side(
+            "LONG", long_score, long_aligned, long_vetoes, ("COUNTER_TREND", "ALIGNED_BEAR")
+        )
+        short_reasons = _check_side(
+            "SHORT", short_score, short_aligned, short_vetoes, ("COUNTER_TREND", "ALIGNED_BULL")
+        )
+
+        long_passed = len(long_reasons) == 0
+        short_passed = len(short_reasons) == 0
+
+        if long_passed and (not short_passed or long_score >= short_score):
+            return ConfluenceResult(
+                score=long_score,
+                aligned_plugins=long_aligned,
+                total_plugins=len(ok_signals),
+                mtf_alignment=mtf_alignment,
+                passed=True,
+                reasons=[
+                    f"A+ LONG Confluence passed ({long_score:.1f}/100, "
+                    f"{long_aligned}/{len(ok_signals)} aligned)"
+                ],
+                side="LONG",
             )
 
+        if short_passed:
+            return ConfluenceResult(
+                score=short_score,
+                aligned_plugins=short_aligned,
+                total_plugins=len(ok_signals),
+                mtf_alignment=mtf_alignment,
+                passed=True,
+                reasons=[
+                    f"A+ SHORT Confluence passed ({short_score:.1f}/100, "
+                    f"{short_aligned}/{len(ok_signals)} aligned)"
+                ],
+                side="SHORT",
+            )
+
+        # Neither passed: report the dominant candidate's diagnostics
+        prefer_short = mtf_alignment == "ALIGNED_BEAR" or short_aligned > long_aligned
+        if prefer_short:
+            return ConfluenceResult(
+                score=short_score,
+                aligned_plugins=short_aligned,
+                total_plugins=len(ok_signals),
+                mtf_alignment=mtf_alignment,
+                passed=False,
+                reasons=short_reasons,
+                side="NONE",
+            )
         return ConfluenceResult(
-            score=score,
-            aligned_plugins=aligned,
+            score=long_score,
+            aligned_plugins=long_aligned,
             total_plugins=len(ok_signals),
             mtf_alignment=mtf_alignment,
-            passed=passed,
-            reasons=reasons,
+            passed=False,
+            reasons=long_reasons,
+            side="NONE",
         )

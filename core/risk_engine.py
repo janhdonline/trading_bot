@@ -161,6 +161,10 @@ class RiskEngine:
         funding_rate: float = 0.0,
         side: Literal["LONG", "SHORT"] = "LONG",
         current_open_risk_pct: float = 0.0,
+        same_direction_risk_pct: float = 0.0,
+        max_same_direction_risk_pct: float = 0.02,
+        symbol: str | None = None,
+        open_symbols: set[str] | None = None,
         requested_risk_pct: float | None = None,
         now_utc: datetime | None = None,
         macro_event_override: bool | None = None,
@@ -181,6 +185,8 @@ class RiskEngine:
 
         if side == "LONG" and funding_rate > self.limits.max_long_funding_rate_pct:
             vetoes.append("VETO_CROWDED_FUNDING")
+        if side == "SHORT" and funding_rate < -self.limits.max_long_funding_rate_pct:
+            vetoes.append("VETO_CROWDED_SHORT_FUNDING")
 
         macro_active = (
             macro_event_override
@@ -203,6 +209,11 @@ class RiskEngine:
         projected_heat = current_open_risk_pct + risk_pct
         if projected_heat > self.limits.max_portfolio_heat_pct + 1e-9:
             vetoes.append("VETO_PORTFOLIO_HEAT")
+
+        if (symbol and open_symbols and symbol in open_symbols) or (
+            same_direction_risk_pct + risk_pct > max_same_direction_risk_pct + 1e-9
+        ):
+            vetoes.append("VETO_CORRELATED_EXPOSURE")
 
         if vetoes or equity_usd <= 0 or risk_dist <= 0 or entry_price <= 0:
             return RiskVerdict(

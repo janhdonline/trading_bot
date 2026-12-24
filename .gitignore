@@ -11,7 +11,9 @@ shared_state/*.db-shm
 shared_state/*_enc.json
 shared_state/backups/
 shared_state/market_cache/
+shared_state/*.jsonl
 logs/*.log
+logs/*.jsonl
 !logs/.gitkeep
 !shared_state/.gitkeep
 !reports/gates/.gitkeep
