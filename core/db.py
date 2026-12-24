@@ -1,9 +1,16 @@
 from __future__ import annotations
 
-import sqlite3
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+
+try:
+    import sqlite3
+except ImportError:
+    import pysqlite3 as sqlite3  # type: ignore[no-redef]
+
+    sys.modules["sqlite3"] = sqlite3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS system_state (
