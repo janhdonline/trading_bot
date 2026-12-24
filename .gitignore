@@ -10,6 +10,7 @@ shared_state/*.db-wal
 shared_state/*.db-shm
 shared_state/*_enc.json
 shared_state/backups/
+shared_state/market_cache/
 logs/*.log
 !logs/.gitkeep
 !shared_state/.gitkeep

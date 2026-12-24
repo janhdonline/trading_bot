@@ -34,6 +34,7 @@ from intelligence.ai_council import AICouncil
 from intelligence.confluence_gate import ConfluenceGate
 from intelligence.fact_builder import FactBuilder
 from intelligence.knowledge_base import KnowledgeBase
+from intelligence.paper_broker import PaperBroker
 from plugins.backtest_engine.adapter import run_backtest
 from plugins.derivatives_radar.adapter import DerivativesRadarPlugin
 from plugins.macro_regime.adapter import MacroRegimePlugin
@@ -42,6 +43,7 @@ from plugins.ml_regime_calibrator.adapter import MLRegimeCalibratorPlugin
 from plugins.orderflow_radar.adapter import OrderflowRadarPlugin
 from plugins.quantstats_report.adapter import compute_performance_report
 from plugins.ta_indicators.adapter import TAIndicatorsPlugin
+from research.real_data_lab import fetch_or_load_real_history
 
 security = HTTPBasic(auto_error=False)
 _FAILED_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
@@ -96,6 +98,8 @@ class IntegrationsConfigRequest(BaseModel):
 class BacktestRequest(BaseModel):
     symbol: str = "BTC/USDT"
     equity_usd: float = Field(gt=0, default=10000.0)
+    use_real_history: bool = False
+    total_bars: int = Field(ge=60, le=2000, default=1500)
 
 
 def create_app(
@@ -109,6 +113,7 @@ def create_app(
     risk_engine = RiskEngine(db_path=resolved_db)
     registry = ModuleRegistry()
     kb = KnowledgeBase(db_path=resolved_db)
+    paper_broker = PaperBroker(kb=kb, risk_engine=risk_engine, starting_equity_usd=10000.0)
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
     integrations = IntegrationsStore(config_path=integrations_cfg_path)
     sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
@@ -168,7 +173,12 @@ def create_app(
     async def lifespan(_app: FastAPI):
         bg_task: asyncio.Task[Any] | None = None
         if run_bg:
-            bg_task = asyncio.create_task(sync_worker.run_loop(lambda: state["symbol"]))
+            bg_task = asyncio.create_task(
+                sync_worker.run_loop(
+                    lambda: state["symbol"],
+                    on_tick_cb=paper_broker.process_price_ticks,
+                )
+            )
         try:
             yield
         finally:
@@ -180,8 +190,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v3.2",
-        version="3.2.0",
+        title="Agent-Native Modular Quant OS v4.0",
+        version="4.0.0",
         lifespan=lifespan,
     )
 
@@ -250,7 +260,7 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "3.2.0",
+            "version": "4.0.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
         }
@@ -336,6 +346,7 @@ def create_app(
             "change_24h_pct": sync_worker.get_24h_change_pct(sym),
             "equity_usd": state["equity_usd"],
             "risk_pct": state["risk_pct"],
+            "account": paper_broker.account_summary(prices),
             "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
             "max_portfolio_heat_pct": risk_engine.limits.max_portfolio_heat_pct,
             "open_positions": kb.list_open_positions(prices),
@@ -382,7 +393,10 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        return await sync_worker.sync_once(state["symbol"])
+        res = await sync_worker.sync_once(state["symbol"])
+        broker_res = paper_broker.process_price_ticks(sync_worker.current_prices())
+        res["broker_events"] = broker_res["events"]
+        return res
 
     @app.get("/api/stream")
     async def stream(
@@ -448,7 +462,6 @@ def create_app(
         dossier = await council.evaluate(
             fact, equity_usd=req.equity_usd, current_open_risk_pct=open_heat
         )
-        # Re-evaluate sizing with user's selected risk_pct (0.5%-1.0%)
         if dossier.entry_price > 0 and dossier.stop_loss > 0 and dossier.take_profit_1 > 0:
             dossier.risk_verdict = risk_engine.evaluate(
                 equity_usd=req.equity_usd,
@@ -479,9 +492,15 @@ def create_app(
                 integrations.settings.telegram_bot_token,
                 integrations.settings.telegram_chat_id,
             )
-            await tg.send_alert(
-                f"<b>A+ BUY ZONE</b> {sym} @ {dossier.entry_price} | "
-                f"Confluence {fact.confluence_score}/100 | R:R {dossier.rr_ratio}"
+            await tg.send_copilot_dossier(
+                dossier_id=dossier.dossier_id,
+                symbol=sym,
+                verdict=dossier.verdict,
+                entry=dossier.entry_price,
+                stop_loss=dossier.stop_loss,
+                tp1=dossier.take_profit_1,
+                rr_ratio=dossier.rr_ratio,
+                confluence_score=fact.confluence_score,
             )
         return {
             "dossier": dossier.model_dump(mode="json"),
@@ -746,7 +765,61 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v3.2 Test Alert (Demo Only)"
+            "ApexQuantLab v4.0 Test Alert (Demo Only)"
+        )
+
+    @app.post("/api/telegram/webhook")
+    async def telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
+        s = integrations.settings
+        tg = TelegramSync(s.telegram_bot_token, s.telegram_chat_id)
+        prices = sync_worker.current_prices()
+
+        def _status() -> str:
+            acc = paper_broker.account_summary(prices)
+            return (
+                f"<b>ApexQuantLab v4.0</b> | KS={risk_engine.kill_switch_state}\n"
+                f"Equity: ${acc['current_equity_usd']} | Day: {acc['daily_pnl_pct']}%\n"
+                f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}% / 2.50%"
+            )
+
+        def _scan() -> str:
+            top = state["scanner"][:3]
+            if not top:
+                return "No scan data yet."
+            return "\n".join(
+                f"{r['symbol']}: {r['confluence_score']}/100 ({r['mtf_alignment']})" for r in top
+            )
+
+        def _positions() -> str:
+            pos = kb.list_open_positions(prices)
+            if not pos:
+                return "No open demo positions."
+            return "\n".join(
+                f"{p['symbol']} LONG | PnL: ${p['unrealized_pnl_usd']} ({p['unrealized_pnl_pct']}%)"
+                for p in pos
+            )
+
+        def _kill() -> str:
+            risk_engine.trigger_kill_switch("SOFT")
+            return "SOFT Kill-Switch activated via Telegram. Type RESUME in Dashboard to clear."
+
+        def _decision(action: str, dossier_id: str) -> str:
+            d: TradeDossier = state["latest_dossier"]
+            if action == "reject":
+                kb.record_decision(d, state["latest_regime"], status="REJECTED_SHADOW")
+                return f"Shadow-rejected {d.symbol} ({dossier_id[:8]})."
+            if d.risk_verdict and not d.risk_verdict.approved:
+                return "Blocked: setup vetoed by RiskEngine."
+            kb.record_decision(d, state["latest_regime"], status="APPROVED_DEMO")
+            return f"Approved demo trade {d.symbol} ({dossier_id[:8]})."
+
+        return await tg.handle_update(
+            update,
+            get_status_fn=_status,
+            get_scan_fn=_scan,
+            get_positions_fn=_positions,
+            trigger_kill_fn=_kill,
+            on_decision_fn=_decision,
         )
 
     @app.post("/api/backtest")
@@ -756,7 +829,36 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
-        return await run_backtest(sym, sync_worker.bars_by_symbol[sym], equity_usd=req.equity_usd)
+        bars = sync_worker.bars_by_symbol[sym]
+        source = sync_worker.sync_source
+        if req.use_real_history:
+            try:
+                hist_bars, hist_src = await fetch_or_load_real_history(
+                    sym, interval="1h", total_bars=req.total_bars
+                )
+                if len(hist_bars) >= 60:
+                    bars = hist_bars
+                    source = hist_src
+            except Exception:
+                pass
+        return await run_backtest(sym, bars, equity_usd=req.equity_usd, data_source=source)
+
+    @app.post("/api/backup")
+    async def backup_database(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        import shutil
+        from datetime import datetime, timezone
+
+        src = Path(resolved_db)
+        out_dir = src.parent / "backups"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        dst = out_dir / f"quant_{ts}.db"
+        if src.exists():
+            shutil.copy2(src, dst)
+        return {"ok": True, "backup_file": str(dst)}
 
     @app.get("/api/quantstats")
     async def quantstats_summary(_user: str = Depends(require_auth)) -> dict[str, Any]:

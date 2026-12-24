@@ -6,6 +6,7 @@ from typing import Any
 
 from connectors.exchanges.binance_spot import BinanceSpotDemoExchange
 from connectors.exchanges.bybit_demo import BybitDemoExchange
+from connectors.exchanges.public_feed import PublicMarketFeed
 from connectors.integrations_store import IntegrationsStore
 from connectors.social.crypto_rss import CryptoRSSFeed
 from core.schemas import MarketSnapshot, OHLCVBar
@@ -98,17 +99,19 @@ def classify_headline(title: str) -> str:
 
 
 class LiveSyncWorker:
-    """Polls demo exchanges (4h/1h/15m + L2 + CVD) + RSS and evaluates shadow outcomes."""
+    """Polls real public Binance/Bybit feeds (4h/1h/15m + L2 + CVD + funding) + RSS."""
 
     def __init__(
         self,
         integrations: IntegrationsStore,
         kb: KnowledgeBase,
-        poll_interval_sec: float = 60.0,
+        poll_interval_sec: float = 30.0,
+        public_feed: PublicMarketFeed | None = None,
     ) -> None:
         self.integrations = integrations
         self.kb = kb
         self.poll_interval_sec = poll_interval_sec
+        self.public_feed = public_feed or PublicMarketFeed()
         self.bars_by_symbol: dict[str, list[OHLCVBar]] = {
             sym: generate_demo_bars(sym, n=80, interval_ms=3600_000) for sym in SUPPORTED_PAIRS
         }
@@ -127,6 +130,7 @@ class LiveSyncWorker:
         self.cvd_by_symbol: dict[str, float] = {
             sym: _PAIR_PROFILES[sym]["cvd"] for sym in SUPPORTED_PAIRS
         }
+        self.orderbook_by_symbol: dict[str, dict[str, Any]] = {}
         self.news: list[dict[str, str]] = [
             {
                 "source": "coindesk",
@@ -166,6 +170,8 @@ class LiveSyncWorker:
         return round(((cur - ref) / ref) * 100.0, 2) if ref > 0 else 0.0
 
     def get_orderbook_levels(self, symbol: str) -> dict[str, Any]:
+        if symbol in self.orderbook_by_symbol:
+            return self.orderbook_by_symbol[symbol]
         bars = self.bars_by_symbol[symbol]
         mid = bars[-1].close
         imb = self.imbalance_by_symbol.get(symbol, 0.0)
@@ -224,11 +230,11 @@ class LiveSyncWorker:
         )
 
     async def sync_once(self, symbol: str = "BTC/USDT") -> dict[str, Any]:
-        s = self.integrations.settings
-        bybit = BybitDemoExchange(api_key=s.bybit_api_key, api_secret=s.bybit_api_secret)
         fetched = False
+        # 1. Primary: Real zero-key public Binance + Bybit data feed
         try:
-            snap = await bybit.fetch_snapshot(symbol)
+            bundle = await self.public_feed.fetch_live_bundle(symbol)
+            snap: MarketSnapshot = bundle["snapshot"]
             if snap.ohlcv:
                 self.bars_by_symbol[symbol] = snap.ohlcv
                 if snap.ohlcv_4h:
@@ -238,11 +244,33 @@ class LiveSyncWorker:
                 self.funding_by_symbol[symbol] = snap.funding_rate
                 self.imbalance_by_symbol[symbol] = snap.orderbook_imbalance
                 self.cvd_by_symbol[symbol] = snap.cvd_delta
-                self.sync_source = "bybit_demo"
+                self.orderbook_by_symbol[symbol] = bundle["orderbook_levels"]
+                self.sync_source = bundle["source"]
                 fetched = True
         except Exception:
             pass
 
+        # 2. Secondary: Authenticated Bybit V5 Demo
+        if not fetched:
+            s = self.integrations.settings
+            bybit = BybitDemoExchange(api_key=s.bybit_api_key, api_secret=s.bybit_api_secret)
+            try:
+                snap = await bybit.fetch_snapshot(symbol)
+                if snap.ohlcv:
+                    self.bars_by_symbol[symbol] = snap.ohlcv
+                    if snap.ohlcv_4h:
+                        self.bars_4h_by_symbol[symbol] = snap.ohlcv_4h
+                    if snap.ohlcv_15m:
+                        self.bars_15m_by_symbol[symbol] = snap.ohlcv_15m
+                    self.funding_by_symbol[symbol] = snap.funding_rate
+                    self.imbalance_by_symbol[symbol] = snap.orderbook_imbalance
+                    self.cvd_by_symbol[symbol] = snap.cvd_delta
+                    self.sync_source = "bybit_demo"
+                    fetched = True
+            except Exception:
+                pass
+
+        # 3. Tertiary: Binance Testnet
         if not fetched:
             try:
                 binance = BinanceSpotDemoExchange()
@@ -286,10 +314,15 @@ class LiveSyncWorker:
             "evaluated_outcomes": evaluated,
         }
 
-    async def run_loop(self, active_symbol_fn: Any) -> None:
+    async def sync_all_pairs(self) -> list[dict[str, Any]]:
+        return list(await asyncio.gather(*[self.sync_once(sym) for sym in SUPPORTED_PAIRS]))
+
+    async def run_loop(self, active_symbol_fn: Any, on_tick_cb: Any = None) -> None:
         while True:
             try:
                 await self.sync_once(active_symbol_fn())
+                if on_tick_cb is not None:
+                    on_tick_cb(self.current_prices())
             except asyncio.CancelledError:
                 raise
             except Exception:

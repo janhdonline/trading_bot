@@ -1,26 +1,114 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 
 class TelegramSync:
-    """Outbound Co-Pilot alert & Approve/Reject notification sender."""
+    """Two-way Co-Pilot Telegram notifier & mobile command handler (Demo Mode only)."""
 
-    def __init__(self, bot_token: str = "", chat_id: str = "") -> None:
+    def __init__(
+        self,
+        bot_token: str = "",
+        chat_id: str = "",
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.bot_token = bot_token
         self.chat_id = chat_id
+        self.transport = transport
 
-    async def send_alert(self, text: str) -> dict[str, Any]:
+    async def send_alert(
+        self,
+        text: str,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if not self.bot_token or not self.chat_id:
             return {"ok": False, "error": "Telegram bot_token or chat_id not configured"}
         url = f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(
-                url,
-                json={"chat_id": self.chat_id, "text": text[:4000], "parse_mode": "HTML"},
-            )
+        payload: dict[str, Any] = {
+            "chat_id": self.chat_id,
+            "text": text[:4000],
+            "parse_mode": "HTML",
+        }
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        async with httpx.AsyncClient(timeout=5.0, transport=self.transport) as client:
+            resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 return {"ok": False, "error": f"HTTP {resp.status_code}"}
             return {"ok": True}
+
+    async def send_copilot_dossier(
+        self,
+        *,
+        dossier_id: str,
+        symbol: str,
+        verdict: str,
+        entry: float,
+        stop_loss: float,
+        tp1: float,
+        rr_ratio: float,
+        confluence_score: float,
+    ) -> dict[str, Any]:
+        """Send an interactive Co-Pilot alert with 1-tap Approve / Reject buttons."""
+        text = (
+            f"<b>[{verdict}] {symbol}</b> (DEMO)\n"
+            f"Confluence: <b>{confluence_score:.1f}/100</b> | R:R: <b>1:{rr_ratio:.2f}</b>\n"
+            f"Entry: <code>{entry}</code> | SL: <code>{stop_loss}</code> | TP1: <code>{tp1}</code>"
+        )
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ Approve Demo Trade", "callback_data": f"approve:{dossier_id}"},
+                    {"text": "❌ Reject & Shadow", "callback_data": f"reject:{dossier_id}"},
+                ]
+            ]
+        }
+        return await self.send_alert(text, reply_markup=markup)
+
+    async def handle_update(
+        self,
+        update: dict[str, Any],
+        *,
+        get_status_fn: Callable[[], str],
+        get_scan_fn: Callable[[], str],
+        get_positions_fn: Callable[[], str],
+        trigger_kill_fn: Callable[[], str],
+        on_decision_fn: Callable[[str, str], str],
+    ) -> dict[str, Any]:
+        """Authorize sender chat_id and dispatch /status, /scan, /positions, /kill, or callbacks."""
+        cb = update.get("callback_query")
+        if cb:
+            sender_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
+            if self.chat_id and sender_chat != str(self.chat_id):
+                return {"ok": False, "error": "Unauthorized chat_id"}
+            data = str(cb.get("data", ""))
+            if ":" in data:
+                action, dossier_id = data.split(":", 1)
+                if action in ("approve", "reject"):
+                    reply = on_decision_fn(action, dossier_id)
+                    await self.send_alert(reply)
+                    return {"ok": True, "action": action, "reply": reply}
+            return {"ok": False, "error": "Unknown callback_data"}
+
+        msg = update.get("message", {})
+        sender_chat = str(msg.get("chat", {}).get("id", ""))
+        if self.chat_id and sender_chat != str(self.chat_id):
+            return {"ok": False, "error": "Unauthorized chat_id"}
+
+        text = str(msg.get("text", "")).strip()
+        cmd = text.split()[0].lower() if text else ""
+        if cmd == "/status":
+            reply = get_status_fn()
+        elif cmd == "/scan":
+            reply = get_scan_fn()
+        elif cmd == "/positions":
+            reply = get_positions_fn()
+        elif cmd == "/kill":
+            reply = trigger_kill_fn()
+        else:
+            reply = "Commands: /status, /scan, /positions, /kill"
+
+        await self.send_alert(reply)
+        return {"ok": True, "command": cmd, "reply": reply}

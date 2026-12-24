@@ -43,13 +43,15 @@ CREATE TABLE IF NOT EXISTS demo_positions (
     entry_price REAL NOT NULL,
     stop_loss REAL NOT NULL,
     take_profit_1 REAL NOT NULL,
+    take_profit_2 REAL,
+    tp1_hit INTEGER NOT NULL DEFAULT 0,
     qty REAL NOT NULL,
     notional_usd REAL NOT NULL,
     risk_usd REAL NOT NULL,
     risk_pct REAL NOT NULL,
     status TEXT NOT NULL, -- OPEN | CLOSED
     exit_price REAL,
-    realized_pnl_usd REAL,
+    realized_pnl_usd REAL DEFAULT 0.0,
     opened_at TEXT NOT NULL,
     closed_at TEXT
 );
@@ -87,3 +89,13 @@ def db_session(db_path: str | Path) -> Iterator[sqlite3.Connection]:
 def init_db(db_path: str | Path) -> None:
     with db_session(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(demo_positions);").fetchall()
+        }
+        if "take_profit_2" not in cols:
+            conn.execute("ALTER TABLE demo_positions ADD COLUMN take_profit_2 REAL;")
+        if "tp1_hit" not in cols:
+            conn.execute(
+                "ALTER TABLE demo_positions ADD COLUMN tp1_hit INTEGER NOT NULL DEFAULT 0;"
+            )

@@ -104,6 +104,17 @@ class RiskEngine:
         self._save_kill_switch("ACTIVE")
         return True
 
+    def enforce_daily_drawdown_guard(
+        self,
+        daily_pnl_pct: float,
+        max_daily_loss_pct: float = 0.02,
+    ) -> bool:
+        """Auto-trigger persistent SOFT Kill-Switch when daily loss reaches -2.0%."""
+        if daily_pnl_pct <= -abs(max_daily_loss_pct) and self._kill_switch == "ACTIVE":
+            self.trigger_kill_switch("SOFT")
+            return True
+        return False
+
     def upcoming_macro_events(self, now_utc: datetime | None = None) -> list[dict[str, object]]:
         if not self.events_path.exists():
             return []
