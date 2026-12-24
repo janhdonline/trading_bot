@@ -1,16 +1,13 @@
-# TASK_BOARD.md — Agent-Native Modular Quant OS (v3.1.0)
+# TASK_BOARD.md — Agent-Native Modular Quant OS (v3.2.0)
 
-## v2.5.0 Core Foundation (Sprint A–C)
-- [x] Layer 1–5 Core OS, Connectors, Plugins, AI Council, Dashboard, QuantStats, Ops (`reports/gates/L1.txt`–`L5.txt`)
+## v2.5.0–v3.1.0 Foundation & High-Precision Core
+- [x] Layers 1–5 Core OS, Connectors, Plugins, AI Council, Dashboard, QuantStats, Ops (`reports/gates/L1.txt`–`L5.txt`)
+- [x] v2.6.0 Live Demo Sync, Encrypted Integrations UI, Backtest Lab, Shadow Evaluator (`reports/gates/L6_v2.6.txt`)
+- [x] v3.0.0 6-Layer `ConfluenceGate`, MTF/L2/CVD Orderflow, Brier Calibration, Walk-Forward OOS (`reports/gates/L7_v3.0.txt`)
+- [x] v3.1.0 Persistent Kill-Switch, Lifespan Sync, SSE, Weight Sliders, Fetch Models, `start.sh` (`reports/gates/L8_v3.1.txt`)
 
-## v2.6.0 Live Sync & Backtest Foundation
-- [x] Live Demo Sync Worker, Encrypted Bybit/Telegram UI, Backtest Lab, Shadow Evaluator (`reports/gates/L6_v2.6.txt`)
-
-## v3.0.0 High-Precision Quant Decision Engine
-- [x] 6-Layer `ConfluenceGate`, MTF (`4h/1h/15m`) + L2/CVD Orderflow, Brier Calibration, Walk-Forward OOS Backtest (`reports/gates/L7_v3.0.txt`)
-
-## v3.1.0 Production Polish & Full End-to-End Functionality
-- [x] FastAPI Lifespan Background Sync, Continuous SSE, SQLite-Persisted Kill-Switch
-- [x] Entry/SL/TP1 Chart Price-Line Overlays, Full 5-Second Dossier (Sizing, Why/Risks, Bull/Bear Debate)
-- [x] FOMC/CPI Macro Countdown, Sentiment Tags, Dynamic Plugin Weight Sliders & Latency, Fetch Models & Model Selectors
-- [x] Walk-Forward Trade Table, Journal Outcome Evaluator, `scripts/start.sh`, E2E Verified (`reports/gates/L8_v3.1.txt`, `v3.1.0` Tag)
+## v3.2.0 Pro Trading Terminal Redesign
+- [x] 5-Pair Live Opportunity Scanner (`BTC`, `ETH`, `SOL`, `BNB`, `XRP` — `POST /api/scan-all`)
+- [x] Pro Chart Suite (`4H|1H|15M`, `EMA 20/50/VWAP + Volume`, `fitContent()`, Visual L2 Bid/Ask Depth Bar)
+- [x] Circular Confluence Gauge, Interactive Risk Calculator (`0.5%–1.0%`), 6-Layer Quantitative Signal Inspector
+- [x] SQLite WAL `demo_positions` + Live Portfolio Heat (`2.50%` Cap) + 1-Click Close (`reports/gates/L9_v3.2.txt`, `v3.2.0` Tag)

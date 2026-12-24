@@ -10,6 +10,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -24,7 +25,11 @@ from connectors.social.telegram_sync import TelegramSync
 from core.registry import ModuleRegistry
 from core.risk_engine import RiskEngine
 from core.schemas import TradeDossier
-from dashboard.api.sync_worker import SUPPORTED_PAIRS, LiveSyncWorker
+from dashboard.api.sync_worker import (
+    SUPPORTED_PAIRS,
+    LiveSyncWorker,
+    compute_overlay_series,
+)
 from intelligence.ai_council import AICouncil
 from intelligence.confluence_gate import ConfluenceGate
 from intelligence.fact_builder import FactBuilder
@@ -45,6 +50,16 @@ _FAILED_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 class AnalyzeRequest(BaseModel):
     symbol: str = "BTC/USDT"
     equity_usd: float = Field(gt=0, default=10000.0)
+    risk_pct: float = Field(ge=0.005, le=0.01, default=0.0075)
+
+
+class OpenPositionRequest(BaseModel):
+    symbol: str = "BTC/USDT"
+    equity_usd: float = Field(gt=0, default=10000.0)
+    risk_pct: float = Field(ge=0.005, le=0.01, default=0.0075)
+    entry_price: float | None = None
+    stop_loss: float | None = None
+    take_profit_1: float | None = None
 
 
 class KillSwitchRequest(BaseModel):
@@ -110,13 +125,29 @@ def create_app(
         enforce_confluence_gate=True,
     )
 
+    def _active_plugins() -> list[tuple[Any, float]]:
+        enabled_map = {p.module_id: p for p in registry.list_plugins() if p.enabled}
+        all_plugins = [
+            (TAIndicatorsPlugin(), 3.0),
+            (MarketStructurePlugin(), 3.0),
+            (OrderflowRadarPlugin(), 3.0),
+            (DerivativesRadarPlugin(), 3.0),
+            (MacroRegimePlugin(), 3.0),
+            (MLRegimeCalibratorPlugin(), 3.0),
+        ]
+        return [(p, t) for p, t in all_plugins if p.module_id in enabled_map]
+
     bars_btc = sync_worker.bars_by_symbol["BTC/USDT"]
     state: dict[str, Any] = {
         "symbol": "BTC/USDT",
+        "timeframe": "1h",
         "equity_usd": 10000.0,
+        "risk_pct": 0.0075,
         "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
         "latest_regime": "RANGE",
         "plugin_telemetry": {},
+        "plugin_details": [],
+        "scanner": [],
         "latest_confluence": {
             "score": 0.0,
             "aligned_plugins": 0,
@@ -149,8 +180,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v3.1",
-        version="3.1.0",
+        title="Agent-Native Modular Quant OS v3.2",
+        version="3.2.0",
         lifespan=lifespan,
     )
 
@@ -202,9 +233,11 @@ def create_app(
     async def add_security_headers(request: Request, call_next: Any) -> Response:
         resp = await call_next(request)
         resp.headers["Content-Security-Policy"] = (
-            "default-src 'self' https://unpkg.com; "
+            "default-src 'self' https://unpkg.com https://fonts.googleapis.com "
+            "https://fonts.gstatic.com; "
             "script-src 'self' 'unsafe-inline' https://unpkg.com; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "img-src 'self' data:;"
         )
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
@@ -217,7 +250,7 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "3.1.0",
+            "version": "3.2.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
         }
@@ -229,28 +262,91 @@ def create_app(
         resp.set_cookie("quant_session", _session_token(), httponly=True, samesite="lax")
         return resp
 
+    async def _scan_single_pair(sym: str) -> dict[str, Any]:
+        snap = sync_worker.build_snapshot(sym)
+        fact = await fact_builder.build(
+            snap, _active_plugins(), raw_headlines=[n["title"] for n in sync_worker.news]
+        )
+        return {
+            "symbol": sym,
+            "price": round(snap.price, 4),
+            "change_24h_pct": sync_worker.get_24h_change_pct(sym),
+            "confluence_score": fact.confluence_score,
+            "aligned_plugins": fact.aligned_plugins,
+            "total_plugins": fact.total_plugins,
+            "mtf_alignment": fact.mtf_alignment,
+            "regime": fact.regime,
+            "rr_ratio": fact.rr_ratio,
+            "passed": fact.confluence_passed,
+            "verdict_hint": "A+ CANDIDATE" if fact.confluence_passed else "WAIT",
+        }
+
+    @app.post("/api/scan-all")
+    async def scan_all_pairs(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        confluence_gate.weights = registry.get_weights() or confluence_gate.weights
+        results = list(await asyncio.gather(*[_scan_single_pair(s) for s in SUPPORTED_PAIRS]))
+        results.sort(key=lambda r: r["confluence_score"], reverse=True)
+        state["scanner"] = results
+        return {"scanner": results, "scanned_count": len(results)}
+
     @app.get("/api/state")
     async def get_state(
         symbol: str | None = None,
+        timeframe: str | None = None,
         _user: str = Depends(require_auth),
     ) -> dict[str, Any]:
         sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
+        tf = timeframe if timeframe in ("4h", "1h", "15m") else state["timeframe"]
         state["symbol"] = sym
-        candles = sync_worker.bars_by_symbol[sym]
+        state["timeframe"] = tf
+
+        candles = sync_worker.get_bars(sym, tf)
+        indicators = compute_overlay_series(candles)
         dossier: TradeDossier = state["latest_dossier"]
         rows = kb.list_journal(100)
         rets = [float(r["outcome_24h_pct"]) for r in rows if r["outcome_24h_pct"] is not None]
         cfg_social = registry.load_config().get("connectors", {}).get("social", {})
         telemetry = state["plugin_telemetry"]
+        prices = sync_worker.current_prices()
+
+        if not state["scanner"]:
+            state["scanner"] = [
+                {
+                    "symbol": s,
+                    "price": round(prices.get(s, 0.0), 4),
+                    "change_24h_pct": sync_worker.get_24h_change_pct(s),
+                    "confluence_score": 0.0,
+                    "aligned_plugins": 0,
+                    "total_plugins": 6,
+                    "mtf_alignment": "NEUTRAL",
+                    "regime": "RANGE",
+                    "rr_ratio": 0.0,
+                    "passed": False,
+                    "verdict_hint": "SCAN",
+                }
+                for s in SUPPORTED_PAIRS
+            ]
+
         return {
             "symbol": sym,
+            "timeframe": tf,
+            "change_24h_pct": sync_worker.get_24h_change_pct(sym),
             "equity_usd": state["equity_usd"],
+            "risk_pct": state["risk_pct"],
+            "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
+            "max_portfolio_heat_pct": risk_engine.limits.max_portfolio_heat_pct,
+            "open_positions": kb.list_open_positions(prices),
             "supported_pairs": SUPPORTED_PAIRS,
+            "scanner": state["scanner"],
             "sync_source": sync_worker.sync_source,
             "kill_switch": risk_engine.kill_switch_state,
             "ai_status": llm_client.status,
             "orderbook_imbalance": sync_worker.imbalance_by_symbol.get(sym, 0.0),
             "cvd_delta": sync_worker.cvd_by_symbol.get(sym, 0.0),
+            "orderbook_levels": sync_worker.get_orderbook_levels(sym),
             "confluence": state["latest_confluence"],
             "calibration": kb.get_calibration_stats(),
             "macro_events": risk_engine.upcoming_macro_events(),
@@ -260,7 +356,9 @@ def create_app(
                 "reddit_rss": bool(cfg_social.get("reddit_rss", {}).get("enabled", False)),
             },
             "candles": [b.model_dump() for b in candles],
+            "indicators": indicators,
             "dossier": dossier.model_dump(mode="json"),
+            "plugin_details": state["plugin_details"],
             "plugins": [
                 {
                     "module_id": p.module_id,
@@ -292,8 +390,7 @@ def create_app(
         _user: str = Depends(require_auth),
     ) -> StreamingResponse:
         async def event_gen():
-            max_ticks = 300
-            for _ in range(max_ticks):
+            for _ in range(300):
                 if await request.is_disconnected():
                     break
                 sym = state["symbol"]
@@ -306,6 +403,7 @@ def create_app(
                         "kill_switch": risk_engine.kill_switch_state,
                         "sync_source": sync_worker.sync_source,
                         "confluence_score": state["latest_confluence"]["score"],
+                        "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
                     }
                 )
                 yield f"data: {payload}\n\n"
@@ -321,28 +419,49 @@ def create_app(
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
         state["equity_usd"] = req.equity_usd
+        state["risk_pct"] = req.risk_pct
         snap = sync_worker.build_snapshot(sym)
-        enabled_map = {p.module_id: p for p in registry.list_plugins() if p.enabled}
         confluence_gate.weights = registry.get_weights() or confluence_gate.weights
-        all_plugins = [
-            (TAIndicatorsPlugin(), 3.0),
-            (MarketStructurePlugin(), 3.0),
-            (OrderflowRadarPlugin(), 3.0),
-            (DerivativesRadarPlugin(), 3.0),
-            (MacroRegimePlugin(), 3.0),
-            (MLRegimeCalibratorPlugin(), 3.0),
-        ]
-        active_plugins = [(p, t) for p, t in all_plugins if p.module_id in enabled_map]
         fact = await fact_builder.build(
-            snap, active_plugins, raw_headlines=[n["title"] for n in sync_worker.news]
+            snap, _active_plugins(), raw_headlines=[n["title"] for n in sync_worker.news]
         )
+        details: list[dict[str, Any]] = []
         for sig in fact.plugin_signals:
             state["plugin_telemetry"][sig.module_id] = {
                 "latency_ms": sig.latency_ms,
                 "ok": sig.ok,
             }
+            details.append(
+                {
+                    "module_id": sig.module_id,
+                    "score": sig.score,
+                    "bias": sig.bias,
+                    "summary": sig.summary,
+                    "veto_reason": sig.veto_reason,
+                    "latency_ms": sig.latency_ms,
+                    "ok": sig.ok,
+                }
+            )
+        state["plugin_details"] = details
 
-        dossier = await council.evaluate(fact, equity_usd=req.equity_usd)
+        open_heat = kb.get_open_portfolio_heat_pct()
+        dossier = await council.evaluate(
+            fact, equity_usd=req.equity_usd, current_open_risk_pct=open_heat
+        )
+        # Re-evaluate sizing with user's selected risk_pct (0.5%-1.0%)
+        if dossier.entry_price > 0 and dossier.stop_loss > 0 and dossier.take_profit_1 > 0:
+            dossier.risk_verdict = risk_engine.evaluate(
+                equity_usd=req.equity_usd,
+                entry_price=dossier.entry_price,
+                stop_loss=dossier.stop_loss,
+                take_profit=dossier.take_profit_1,
+                spread_pct=fact.spread_pct,
+                funding_rate=fact.funding_rate,
+                current_open_risk_pct=open_heat,
+                requested_risk_pct=req.risk_pct,
+                macro_event_override=fact.macro_event_active,
+            )
+
         state["symbol"] = sym
         state["latest_regime"] = fact.regime
         state["latest_dossier"] = dossier
@@ -368,6 +487,96 @@ def create_app(
             "dossier": dossier.model_dump(mode="json"),
             "regime": fact.regime,
             "confluence": state["latest_confluence"],
+            "plugin_details": details,
+        }
+
+    @app.post("/api/positions/open")
+    async def open_position(
+        req: OpenPositionRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        snap = sync_worker.build_snapshot(sym)
+        dossier: TradeDossier = state["latest_dossier"]
+        entry = req.entry_price or (
+            dossier.entry_price if dossier.symbol == sym and dossier.entry_price > 0 else snap.price
+        )
+        sl = req.stop_loss or (
+            dossier.stop_loss if dossier.symbol == sym and dossier.stop_loss > 0 else entry * 0.98
+        )
+        tp1 = req.take_profit_1 or (
+            dossier.take_profit_1
+            if dossier.symbol == sym and dossier.take_profit_1 > 0
+            else entry + abs(entry - sl) * 2.2
+        )
+
+        open_heat = kb.get_open_portfolio_heat_pct()
+        verdict = risk_engine.evaluate(
+            equity_usd=req.equity_usd,
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp1,
+            spread_pct=snap.spread_pct,
+            funding_rate=snap.funding_rate,
+            current_open_risk_pct=open_heat,
+            requested_risk_pct=req.risk_pct,
+        )
+        if not verdict.approved:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Blocked by RiskEngine: {', '.join(verdict.vetoes)}",
+            )
+
+        pos_id = str(uuid4())
+        pos = kb.open_demo_position(
+            position_id=pos_id,
+            symbol=sym,
+            entry_price=round(entry, 4),
+            stop_loss=round(sl, 4),
+            take_profit_1=round(tp1, 4),
+            qty=verdict.position_qty,
+            notional_usd=verdict.position_size_usd,
+            risk_usd=verdict.risk_amount_usd,
+            risk_pct=verdict.risk_pct,
+        )
+        rr = round(abs(tp1 - entry) / abs(entry - sl), 2) if abs(entry - sl) > 0 else 0.0
+        rec_dossier = TradeDossier(
+            dossier_id=pos_id,
+            symbol=sym,
+            verdict=dossier.verdict,
+            confidence=dossier.confidence,
+            entry_price=round(entry, 4),
+            stop_loss=round(sl, 4),
+            take_profit_1=round(tp1, 4),
+            rr_ratio=rr,
+            summary=f"Demo LONG opened via Co-Pilot ({verdict.risk_pct*100:.2f}% risk)",
+            risk_verdict=verdict,
+        )
+        kb.record_decision(rec_dossier, state["latest_regime"], status="APPROVED_DEMO")
+        return {
+            "ok": True,
+            "position": pos,
+            "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
+        }
+
+    @app.post("/api/positions/{position_id}/close")
+    async def close_position(
+        position_id: str,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        prices = sync_worker.current_prices()
+        open_pos = kb.list_open_positions(prices)
+        target = next((p for p in open_pos if p["id"] == position_id), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Open demo position not found")
+        exit_price = float(prices.get(target["symbol"], target["entry_price"]))
+        closed = kb.close_demo_position(position_id, exit_price)
+        return {
+            "ok": True,
+            "closed": closed,
+            "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
         }
 
     @app.post("/api/decision/approve")
@@ -397,10 +606,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        prices = {
-            sym: bars[-1].close for sym, bars in sync_worker.bars_by_symbol.items() if bars
-        }
-        updated = kb.evaluate_pending_outcomes(prices)
+        updated = kb.evaluate_pending_outcomes(sync_worker.current_prices())
         return {"ok": True, "updated": updated}
 
     @app.post("/api/kill-switch")
@@ -540,7 +746,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v3.1 Test Alert (Demo Only)"
+            "ApexQuantLab v3.2 Test Alert (Demo Only)"
         )
 
     @app.post("/api/backtest")

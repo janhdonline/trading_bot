@@ -35,6 +35,27 @@ CREATE TABLE IF NOT EXISTS trade_journal (
 
 CREATE INDEX IF NOT EXISTS idx_trade_journal_symbol_regime
     ON trade_journal(symbol, regime);
+
+CREATE TABLE IF NOT EXISTS demo_positions (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    take_profit_1 REAL NOT NULL,
+    qty REAL NOT NULL,
+    notional_usd REAL NOT NULL,
+    risk_usd REAL NOT NULL,
+    risk_pct REAL NOT NULL,
+    status TEXT NOT NULL, -- OPEN | CLOSED
+    exit_price REAL,
+    realized_pnl_usd REAL,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_demo_positions_status
+    ON demo_positions(status);
 """
 
 

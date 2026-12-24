@@ -175,6 +175,116 @@ class KnowledgeBase:
         calibrated = (1.0 - weight_emp) * float(raw_confidence) + weight_emp * float(emp)
         return round(max(0.0, min(100.0, calibrated)), 1)
 
+    def open_demo_position(
+        self,
+        *,
+        position_id: str,
+        symbol: str,
+        entry_price: float,
+        stop_loss: float,
+        take_profit_1: float,
+        qty: float,
+        notional_usd: float,
+        risk_usd: float,
+        risk_pct: float,
+        side: str = "LONG",
+    ) -> dict[str, Any]:
+        opened_at = utc_now().isoformat()
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO demo_positions (
+                    id, symbol, side, entry_price, stop_loss, take_profit_1,
+                    qty, notional_usd, risk_usd, risk_pct, status, opened_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                """,
+                (
+                    position_id,
+                    symbol,
+                    side,
+                    entry_price,
+                    stop_loss,
+                    take_profit_1,
+                    qty,
+                    notional_usd,
+                    risk_usd,
+                    risk_pct,
+                    opened_at,
+                ),
+            )
+        return {
+            "id": position_id,
+            "symbol": symbol,
+            "side": side,
+            "entry_price": entry_price,
+            "stop_loss": stop_loss,
+            "take_profit_1": take_profit_1,
+            "qty": qty,
+            "notional_usd": notional_usd,
+            "risk_usd": risk_usd,
+            "risk_pct": risk_pct,
+            "status": "OPEN",
+            "opened_at": opened_at,
+        }
+
+    def get_open_portfolio_heat_pct(self) -> float:
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(risk_pct), 0.0) AS heat "
+                "FROM demo_positions WHERE status = 'OPEN'"
+            ).fetchone()
+        return round(float(row["heat"]) if row else 0.0, 6)
+
+    def list_open_positions(self, current_prices: dict[str, float]) -> list[dict[str, Any]]:
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM demo_positions WHERE status = 'OPEN' ORDER BY opened_at DESC"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            mark = float(current_prices.get(item["symbol"], item["entry_price"]))
+            entry = float(item["entry_price"])
+            qty = float(item["qty"])
+            upnl_usd = round((mark - entry) * qty, 2)
+            upnl_pct = round(((mark - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+            item["mark_price"] = round(mark, 4)
+            item["unrealized_pnl_usd"] = upnl_usd
+            item["unrealized_pnl_pct"] = upnl_pct
+            out.append(item)
+        return out
+
+    def close_demo_position(self, position_id: str, exit_price: float) -> dict[str, Any] | None:
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM demo_positions WHERE id = ? AND status = 'OPEN'",
+                (position_id,),
+            ).fetchone()
+            if not row:
+                return None
+            entry = float(row["entry_price"])
+            qty = float(row["qty"])
+            pnl_usd = round((exit_price - entry) * qty, 2)
+            pnl_pct = round(((exit_price - entry) / entry) * 100.0, 2) if entry > 0 else 0.0
+            closed_at = utc_now().isoformat()
+            conn.execute(
+                """
+                UPDATE demo_positions
+                SET status = 'CLOSED', exit_price = ?, realized_pnl_usd = ?, closed_at = ?
+                WHERE id = ?
+                """,
+                (exit_price, pnl_usd, closed_at, position_id),
+            )
+        self.update_outcomes(position_id, outcome_24h_pct=pnl_pct)
+        return {
+            "id": position_id,
+            "symbol": row["symbol"],
+            "exit_price": exit_price,
+            "realized_pnl_usd": pnl_usd,
+            "realized_pnl_pct": pnl_pct,
+            "status": "CLOSED",
+        }
+
     def list_journal(self, limit: int = 50) -> list[dict[str, Any]]:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
