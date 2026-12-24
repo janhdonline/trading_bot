@@ -69,3 +69,17 @@ class ModuleRegistry:
             plugins_cfg[module_id]["enabled"] = enabled
         self.save_config(cfg)
         return True
+
+    def set_plugin_weight(self, module_id: str, weight: float) -> float:
+        clamped = round(max(0.0, min(1.0, float(weight))), 2)
+        cfg = self.load_config()
+        plugins_cfg = cfg.setdefault("plugins", {})
+        if module_id not in plugins_cfg:
+            plugins_cfg[module_id] = {"enabled": True, "weight": clamped, "timeout_sec": 3.0}
+        else:
+            plugins_cfg[module_id]["weight"] = clamped
+        self.save_config(cfg)
+        return clamped
+
+    def get_weights(self) -> dict[str, float]:
+        return {p.module_id: p.weight for p in self.list_plugins() if p.weight > 0}

@@ -7,14 +7,16 @@ import os
 import secrets
 import time
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from connectors.exchanges.binance_spot import BinanceSpotDemoExchange
 from connectors.exchanges.bybit_demo import BybitDemoExchange
 from connectors.integrations_store import IntegrationSettings, IntegrationsStore
 from connectors.llm.universal_llm import LLMSettings, UniversalLLMClient
@@ -42,7 +44,7 @@ _FAILED_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 
 class AnalyzeRequest(BaseModel):
     symbol: str = "BTC/USDT"
-    equity_usd: float = 10000.0
+    equity_usd: float = Field(gt=0, default=10000.0)
 
 
 class KillSwitchRequest(BaseModel):
@@ -52,6 +54,10 @@ class KillSwitchRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     dossier_id: str | None = None
+
+
+class WeightRequest(BaseModel):
+    weight: float = Field(ge=0.0, le=1.0)
 
 
 class LLMConfigRequest(BaseModel):
@@ -74,24 +80,28 @@ class IntegrationsConfigRequest(BaseModel):
 
 class BacktestRequest(BaseModel):
     symbol: str = "BTC/USDT"
-    equity_usd: float = 10000.0
+    equity_usd: float = Field(gt=0, default=10000.0)
 
 
 def create_app(
     db_path: str | Path | None = None,
     llm_cfg_path: str | Path = "shared_state/llm_config_enc.json",
     integrations_cfg_path: str | Path = "shared_state/integrations_enc.json",
+    enable_background_sync: bool | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Agent-Native Modular Quant OS v3.0", version="3.0.0")
     resolved_db = db_path or os.environ.get("QUANT_DB_PATH", "shared_state/quant.db")
 
-    risk_engine = RiskEngine()
+    risk_engine = RiskEngine(db_path=resolved_db)
     registry = ModuleRegistry()
     kb = KnowledgeBase(db_path=resolved_db)
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
     integrations = IntegrationsStore(config_path=integrations_cfg_path)
     sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
-    confluence_gate = ConfluenceGate(min_score=85.0, min_aligned_plugins=4)
+    confluence_gate = ConfluenceGate(
+        min_score=85.0,
+        min_aligned_plugins=4,
+        weights=registry.get_weights() or None,
+    )
     fact_builder = FactBuilder(knowledge_base=kb, confluence_gate=confluence_gate)
     council = AICouncil(
         llm_client=llm_client,
@@ -103,16 +113,46 @@ def create_app(
     bars_btc = sync_worker.bars_by_symbol["BTC/USDT"]
     state: dict[str, Any] = {
         "symbol": "BTC/USDT",
+        "equity_usd": 10000.0,
         "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
         "latest_regime": "RANGE",
+        "plugin_telemetry": {},
         "latest_confluence": {
             "score": 0.0,
             "aligned_plugins": 0,
             "total_plugins": 6,
             "mtf_alignment": "NEUTRAL",
             "passed": False,
+            "reasons": [],
         },
     }
+
+    run_bg = (
+        enable_background_sync
+        if enable_background_sync is not None
+        else os.environ.get("QUANT_ENABLE_BG_SYNC", "0") == "1"
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        bg_task: asyncio.Task[Any] | None = None
+        if run_bg:
+            bg_task = asyncio.create_task(sync_worker.run_loop(lambda: state["symbol"]))
+        try:
+            yield
+        finally:
+            if bg_task is not None:
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
+
+    app = FastAPI(
+        title="Agent-Native Modular Quant OS v3.1",
+        version="3.1.0",
+        lifespan=lifespan,
+    )
 
     def _session_token() -> str:
         pwd = os.environ.get("DASHBOARD_PASSWORD", "")
@@ -175,7 +215,12 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "version": "3.0.0", "mode": "demo_only"}
+        return {
+            "ok": True,
+            "version": "3.1.0",
+            "mode": "demo_only",
+            "kill_switch": risk_engine.kill_switch_state,
+        }
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_user: str = Depends(require_auth)) -> HTMLResponse:
@@ -195,8 +240,11 @@ def create_app(
         dossier: TradeDossier = state["latest_dossier"]
         rows = kb.list_journal(100)
         rets = [float(r["outcome_24h_pct"]) for r in rows if r["outcome_24h_pct"] is not None]
+        cfg_social = registry.load_config().get("connectors", {}).get("social", {})
+        telemetry = state["plugin_telemetry"]
         return {
             "symbol": sym,
+            "equity_usd": state["equity_usd"],
             "supported_pairs": SUPPORTED_PAIRS,
             "sync_source": sync_worker.sync_source,
             "kill_switch": risk_engine.kill_switch_state,
@@ -205,6 +253,12 @@ def create_app(
             "cvd_delta": sync_worker.cvd_by_symbol.get(sym, 0.0),
             "confluence": state["latest_confluence"],
             "calibration": kb.get_calibration_stats(),
+            "macro_events": risk_engine.upcoming_macro_events(),
+            "feed_status": {
+                "crypto_rss": bool(cfg_social.get("crypto_rss", {}).get("enabled", True)),
+                "cryptopanic": bool(cfg_social.get("cryptopanic", {}).get("enabled", False)),
+                "reddit_rss": bool(cfg_social.get("reddit_rss", {}).get("enabled", False)),
+            },
             "candles": [b.model_dump() for b in candles],
             "dossier": dossier.model_dump(mode="json"),
             "plugins": [
@@ -213,12 +267,15 @@ def create_app(
                     "enabled": p.enabled,
                     "weight": p.weight,
                     "why_it_exists": p.manifest.get("why_it_exists", ""),
+                    "latency_ms": telemetry.get(p.module_id, {}).get("latency_ms"),
+                    "ok": telemetry.get(p.module_id, {}).get("ok", True),
                 }
                 for p in registry.list_plugins()
             ],
             "news": sync_worker.news,
             "journal": rows[:30],
             "quantstats": compute_performance_report(rets),
+            "llm_settings": llm_client.get_masked_settings(),
             "integrations": integrations.get_masked(),
         }
 
@@ -230,9 +287,15 @@ def create_app(
         return await sync_worker.sync_once(state["symbol"])
 
     @app.get("/api/stream")
-    async def stream(_user: str = Depends(require_auth)) -> StreamingResponse:
+    async def stream(
+        request: Request,
+        _user: str = Depends(require_auth),
+    ) -> StreamingResponse:
         async def event_gen():
-            for _ in range(3):
+            max_ticks = 300
+            for _ in range(max_ticks):
+                if await request.is_disconnected():
+                    break
                 sym = state["symbol"]
                 bars_now = sync_worker.bars_by_symbol[sym]
                 payload = json.dumps(
@@ -257,8 +320,10 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        state["equity_usd"] = req.equity_usd
         snap = sync_worker.build_snapshot(sym)
         enabled_map = {p.module_id: p for p in registry.list_plugins() if p.enabled}
+        confluence_gate.weights = registry.get_weights() or confluence_gate.weights
         all_plugins = [
             (TAIndicatorsPlugin(), 3.0),
             (MarketStructurePlugin(), 3.0),
@@ -271,6 +336,12 @@ def create_app(
         fact = await fact_builder.build(
             snap, active_plugins, raw_headlines=[n["title"] for n in sync_worker.news]
         )
+        for sig in fact.plugin_signals:
+            state["plugin_telemetry"][sig.module_id] = {
+                "latency_ms": sig.latency_ms,
+                "ok": sig.ok,
+            }
+
         dossier = await council.evaluate(fact, equity_usd=req.equity_usd)
         state["symbol"] = sym
         state["latest_regime"] = fact.regime
@@ -321,6 +392,17 @@ def create_app(
         rec_id = kb.record_decision(dossier, state["latest_regime"], status="REJECTED_SHADOW")
         return {"ok": True, "record_id": rec_id, "status": "REJECTED_SHADOW"}
 
+    @app.post("/api/journal/evaluate")
+    async def evaluate_journal(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        prices = {
+            sym: bars[-1].close for sym, bars in sync_worker.bars_by_symbol.items() if bars
+        }
+        updated = kb.evaluate_pending_outcomes(prices)
+        return {"ok": True, "updated": updated}
+
     @app.post("/api/kill-switch")
     async def kill_switch(
         req: KillSwitchRequest,
@@ -348,6 +430,20 @@ def create_app(
         new_val = not plugins[module_id].enabled
         registry.set_plugin_enabled(module_id, new_val)
         return {"module_id": module_id, "enabled": new_val}
+
+    @app.post("/api/plugins/{module_id}/weight")
+    async def update_plugin_weight(
+        module_id: str,
+        req: WeightRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        plugins = {p.module_id: p for p in registry.list_plugins()}
+        if module_id not in plugins:
+            raise HTTPException(status_code=404, detail="Plugin not found")
+        saved = registry.set_plugin_weight(module_id, req.weight)
+        confluence_gate.weights = registry.get_weights() or confluence_gate.weights
+        return {"module_id": module_id, "weight": saved}
 
     @app.get("/api/settings/llm")
     async def get_llm_settings(_user: str = Depends(require_auth)) -> dict[str, Any]:
@@ -382,6 +478,14 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         return await llm_client.test_connection()
+
+    @app.post("/api/settings/llm/models")
+    async def fetch_llm_models(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        models = await llm_client.fetch_models()
+        return {"models": models, "count": len(models)}
 
     @app.get("/api/settings/integrations")
     async def get_integrations(_user: str = Depends(require_auth)) -> dict[str, Any]:
@@ -425,6 +529,8 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         s = integrations.settings
+        if s.exchange_provider == "binance_spot":
+            return await BinanceSpotDemoExchange(api_key=s.bybit_api_key).test_connection()
         return await BybitDemoExchange(s.bybit_api_key, s.bybit_api_secret).test_connection()
 
     @app.post("/api/settings/telegram/test")
@@ -434,7 +540,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v3.0 Test Alert (Demo Only)"
+            "ApexQuantLab v3.1 Test Alert (Demo Only)"
         )
 
     @app.post("/api/backtest")

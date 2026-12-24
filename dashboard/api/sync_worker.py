@@ -45,6 +45,17 @@ def generate_demo_bars(
     return bars
 
 
+def classify_headline(title: str) -> str:
+    low = title.lower()
+    if any(k in low for k in ("rumor", "unconfirmed", "reportedly", "leak", "speculation")):
+        return "RUMOR"
+    if any(k in low for k in ("hack", "exploit", "crash", "sec sues", "outflow", "ban", "drop")):
+        return "BEAR"
+    if any(k in low for k in ("etf inflow", "approval", "rally", "surge", "record high", "bull")):
+        return "BULL"
+    return "NEUTRAL"
+
+
 class LiveSyncWorker:
     """Polls demo exchanges (4h/1h/15m + L2 + CVD) + RSS and evaluates shadow outcomes."""
 
@@ -74,8 +85,14 @@ class LiveSyncWorker:
                 "source": "coindesk",
                 "title": "Bitcoin holds key support near range mid",
                 "tag": "NEUTRAL",
+                "link": "",
             },
-            {"source": "decrypt", "title": "Spot ETF net inflows steady this week", "tag": "BULL"},
+            {
+                "source": "decrypt",
+                "title": "Spot ETF inflow rises steadily this week",
+                "tag": "BULL",
+                "link": "",
+            },
         ]
         self.sync_source: str = "demo_offline_fallback"
         self.last_sync_ts: float = 0.0
@@ -142,10 +159,15 @@ class LiveSyncWorker:
 
         try:
             rss = CryptoRSSFeed()
-            items = await rss.fetch_headlines(limit=10)
+            items = await rss.fetch_headlines(limit=15)
             if items:
                 self.news = [
-                    {"source": it["source"], "title": it["title"], "tag": "RSS"}
+                    {
+                        "source": it["source"],
+                        "title": it["title"],
+                        "tag": classify_headline(it["title"]),
+                        "link": it.get("link", ""),
+                    }
                     for it in items
                 ]
         except Exception:

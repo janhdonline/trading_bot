@@ -33,12 +33,45 @@ class RiskEngine:
         limits_path: str | Path = "config/risk_limits.json",
         sha_path: str | Path = "config/risk_limits.sha256",
         events_path: str | Path = "config/events_calendar.json",
+        db_path: str | Path | None = None,
     ) -> None:
         self.limits_path = Path(limits_path)
         self.sha_path = Path(sha_path)
         self.events_path = Path(events_path)
+        self.db_path = Path(db_path) if db_path else None
         self.limits = self._load_and_verify_limits()
-        self._kill_switch: Literal["ACTIVE", "SOFT", "HARD"] = "ACTIVE"
+        self._kill_switch: Literal["ACTIVE", "SOFT", "HARD"] = self._load_kill_switch()
+
+    def _load_kill_switch(self) -> Literal["ACTIVE", "SOFT", "HARD"]:
+        if not self.db_path:
+            return "ACTIVE"
+        from core.db import db_session, init_db
+
+        init_db(self.db_path)
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM system_state WHERE key = 'kill_switch'"
+            ).fetchone()
+        if row and row["value"] in ("ACTIVE", "SOFT", "HARD"):
+            return row["value"]
+        return "ACTIVE"
+
+    def _save_kill_switch(self, state: Literal["ACTIVE", "SOFT", "HARD"]) -> None:
+        if not self.db_path:
+            return
+        from core.db import db_session, init_db
+
+        init_db(self.db_path)
+        now = datetime.now(timezone.utc).isoformat()
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO system_state (key, value, updated_at)
+                VALUES ('kill_switch', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (state, now),
+            )
 
     def _load_and_verify_limits(self) -> RiskLimits:
         if not self.limits_path.exists() or not self.sha_path.exists():
@@ -62,12 +95,35 @@ class RiskEngine:
 
     def trigger_kill_switch(self, level: Literal["SOFT", "HARD"]) -> None:
         self._kill_switch = level
+        self._save_kill_switch(level)
 
     def resume_kill_switch(self, confirmation: str) -> bool:
         if confirmation.strip() != "RESUME":
             return False
         self._kill_switch = "ACTIVE"
+        self._save_kill_switch("ACTIVE")
         return True
+
+    def upcoming_macro_events(self, now_utc: datetime | None = None) -> list[dict[str, object]]:
+        if not self.events_path.exists():
+            return []
+        now = now_utc or datetime.now(timezone.utc)
+        data = json.loads(self.events_path.read_text(encoding="utf-8"))
+        out: list[dict[str, object]] = []
+        for ev in data.get("events", []):
+            ev_time = datetime.fromisoformat(ev["timestamp_utc"].replace("Z", "+00:00"))
+            delta_hrs = round((ev_time - now).total_seconds() / 3600.0, 1)
+            out.append(
+                {
+                    "name": ev.get("name", "Macro Event"),
+                    "impact": ev.get("impact", "HIGH"),
+                    "timestamp_utc": ev["timestamp_utc"],
+                    "hours_until": delta_hrs,
+                    "in_veto_window": abs(delta_hrs) <= self.limits.macro_event_window_hours,
+                }
+            )
+        out.sort(key=lambda x: float(x["hours_until"]))
+        return out
 
     def is_macro_window_active(self, now_utc: datetime | None = None) -> tuple[bool, str | None]:
         if not self.events_path.exists():
