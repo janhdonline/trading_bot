@@ -22,7 +22,8 @@ def test_parse_mini_ticker_valid_and_invalid_payloads():
 def test_ws_stream_url_combines_supported_pairs():
     ws = BinancePublicWSStream(["BTC/USDT", "ETH/USDT"])
     assert ws.stream_url == (
-        "wss://data-stream.binance.vision/stream?streams=btcusdt@miniTicker/ethusdt@miniTicker"
+        "wss://data-stream.binance.vision/stream?streams="
+        "btcusdt@miniTicker/btcusdt@bookTicker/ethusdt@miniTicker/ethusdt@bookTicker"
     )
 
 

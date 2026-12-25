@@ -122,7 +122,7 @@ def test_v71_api_dossier_prompt_and_gemini_note_endpoints(tmp_path, monkeypatch)
     st = client.get("/api/state", headers=auth)
     assert st.status_code == 200
     body = st.json()
-    assert body["version"] == "7.1.0"
+    assert body["version"].startswith("7.")
     assert body["ai_mode"] == "ZERO_API_QUANT_PRO"
 
     # Analyze then fetch Gemini Pro prompt

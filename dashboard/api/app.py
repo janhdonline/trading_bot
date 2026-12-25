@@ -257,7 +257,11 @@ def create_app(
                     )
                 )
             )
-            bg_tasks.append(asyncio.create_task(ws_stream.run_forever(_on_ws_tick)))
+            bg_tasks.append(
+                asyncio.create_task(
+                    ws_stream.run_forever(_on_ws_tick, on_event=sync_worker.apply_ws_event)
+                )
+            )
             if integrations.settings.telegram_bot_token:
                 tg_poller = TelegramSync(
                     integrations.settings.telegram_bot_token,
@@ -276,8 +280,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v6.0",
-        version="6.0.0",
+        title="Agent-Native Modular Quant OS v7.2",
+        version="7.2.0",
         lifespan=lifespan,
     )
 
@@ -346,10 +350,11 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "7.1.0",
+            "version": "7.2.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
+            "ws_source": ws_stream.active_ws_source,
             "cloud_memory_enabled": firestore_sync.enabled,
             "ai_mode": "GEMINI_API" if llm_client.status == "ACTIVE" else "ZERO_API_QUANT_PRO",
         }
@@ -405,7 +410,7 @@ def create_app(
         _user: str = Depends(require_auth),
     ) -> dict[str, Any]:
         sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
-        tf = timeframe if timeframe in ("4h", "1h", "15m") else state["timeframe"]
+        tf = timeframe if timeframe in ("5m", "15m", "1h", "4h", "1d") else state["timeframe"]
         state["symbol"] = sym
         state["timeframe"] = tf
 
@@ -424,6 +429,7 @@ def create_app(
                     "symbol": s,
                     "price": round(prices.get(s, 0.0), 4),
                     "change_24h_pct": sync_worker.get_24h_change_pct(s),
+                    "sparkline": sync_worker.get_sparkline(s),
                     "confluence_score": 0.0,
                     "aligned_plugins": 0,
                     "total_plugins": 6,
@@ -439,6 +445,13 @@ def create_app(
                 }
                 for s in SUPPORTED_PAIRS
             ]
+        else:
+            for row in state["scanner"]:
+                rs = str(row.get("symbol", ""))
+                if rs in prices:
+                    row["price"] = round(prices[rs], 4)
+                    row["change_24h_pct"] = sync_worker.get_24h_change_pct(rs)
+                    row["sparkline"] = sync_worker.get_sparkline(rs)
 
         scan_rows = state["scanner"]
         s_plus_rows = [r for r in scan_rows if r.get("setup_grade") == "S+ ULTRA"]
@@ -475,11 +488,21 @@ def create_app(
             exec_stance = "CASH"
             exec_headline = f"STAY IN CASH — 0 S+ ULTRA Setups Active{top_hint}"
 
+        freshness = sync_worker.get_data_freshness(
+            sym,
+            timeframe=tf,
+            ws_connected=ws_stream.connected,
+            ws_source=ws_stream.active_ws_source,
+        )
+        ticker_24h = sync_worker.get_ticker_24h(sym)
+
         return {
-            "version": "7.1.0",
+            "version": "7.2.0",
             "symbol": sym,
             "timeframe": tf,
-            "change_24h_pct": sync_worker.get_24h_change_pct(sym),
+            "change_24h_pct": ticker_24h["change_24h_pct"],
+            "ticker_24h": ticker_24h,
+            "data_freshness": freshness,
             "btc_macro_bias": sync_worker.get_btc_macro_bias(),
             "oi_delta_pct": sync_worker.oi_delta_by_symbol.get(sym, 0.0),
             "retail_long_ratio": sync_worker.retail_long_by_symbol.get(sym, 0.5),
@@ -505,6 +528,7 @@ def create_app(
             "scanner": state["scanner"],
             "sync_source": sync_worker.sync_source,
             "ws_connected": ws_stream.connected,
+            "ws_source": ws_stream.active_ws_source,
             "ws_tick_count": ws_stream.tick_count,
             "kill_switch": risk_engine.kill_switch_state,
             "ai_status": llm_client.status,
@@ -521,6 +545,8 @@ def create_app(
             },
             "candles": [b.model_dump() for b in candles],
             "indicators": indicators,
+            "sr_levels": indicators.get("sr_levels", {}),
+            "signal_markers": indicators.get("signal_markers", []),
             "dossier": dossier.model_dump(mode="json"),
             "plugin_details": state["plugin_details"],
             "plugins": [
@@ -561,22 +587,63 @@ def create_app(
                 if await request.is_disconnected():
                     break
                 sym = state["symbol"]
-                bars_now = sync_worker.bars_by_symbol[sym]
+                tf = state["timeframe"]
+                bars_tf = sync_worker.get_bars(sym, tf)
+                last_bar = bars_tf[-1] if bars_tf else None
+                prices_now = sync_worker.current_prices()
+                changes_now = {s: sync_worker.get_24h_change_pct(s) for s in SUPPORTED_PAIRS}
+                t24 = sync_worker.get_ticker_24h(sym)
+                fresh = sync_worker.get_data_freshness(
+                    sym,
+                    timeframe=tf,
+                    ws_connected=ws_stream.connected,
+                    ws_source=ws_stream.active_ws_source,
+                )
+                open_pnl = [
+                    {
+                        "id": p["id"],
+                        "mark_price": p["mark_price"],
+                        "unrealized_pnl_usd": p["unrealized_pnl_usd"],
+                        "unrealized_pnl_pct": p["unrealized_pnl_pct"],
+                    }
+                    for p in kb.list_open_positions(prices_now)
+                ]
+                active_candle = (
+                    {
+                        "time": int(last_bar.timestamp // 1000),
+                        "open": last_bar.open,
+                        "high": last_bar.high,
+                        "low": last_bar.low,
+                        "close": last_bar.close,
+                        "volume": last_bar.volume,
+                    }
+                    if last_bar
+                    else None
+                )
                 payload = json.dumps(
                     {
                         "symbol": sym,
-                        "price": bars_now[-1].close if bars_now else 0.0,
+                        "timeframe": tf,
+                        "price": prices_now.get(sym, 0.0),
+                        "prices": {k: round(v, 4) for k, v in prices_now.items()},
+                        "changes_24h": changes_now,
+                        "active_candle": active_candle,
+                        "candle_close_sec": fresh["candle_close_sec"],
+                        "ticker_24h": t24,
+                        "data_freshness": fresh,
+                        "open_positions_pnl": open_pnl,
                         "verdict": state["latest_dossier"].verdict,
                         "side": state["latest_dossier"].side,
                         "kill_switch": risk_engine.kill_switch_state,
                         "sync_source": sync_worker.sync_source,
                         "ws_connected": ws_stream.connected,
+                        "ws_source": ws_stream.active_ws_source,
                         "confluence_score": state["latest_confluence"]["score"],
                         "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
                     }
                 )
                 yield f"data: {payload}\n\n"
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(1.0)
 
         return StreamingResponse(event_gen(), media_type="text/event-stream")
 

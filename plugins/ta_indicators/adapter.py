@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pandas_ta_classic as ta
 
+from core.indicators import compute_daily_session_vwap, validate_ohlcv_bars
 from core.interfaces import BasePlugin
 from core.schemas import MarketSnapshot, OHLCVBar, PluginSignal
 
@@ -27,7 +28,7 @@ class TAIndicatorsPlugin(BasePlugin):
     module_id = "ta_indicators"
 
     async def analyze(self, snapshot: MarketSnapshot) -> PluginSignal:
-        bars = snapshot.ohlcv
+        bars = validate_ohlcv_bars(snapshot.ohlcv)
         if len(bars) < 30:
             return PluginSignal(
                 module_id=self.module_id,
@@ -79,9 +80,8 @@ class TAIndicatorsPlugin(BasePlugin):
         htf_stack_bull = ema80 > ema200 and ema200_slope_24h > 0.0
         htf_stack_bear = ema80 < ema200 and ema200_slope_24h < 0.0
 
-        tp = (df["high"] + df["low"] + df["close"]) / 3.0
-        vol_sum = float(df["volume"].sum()) or 1.0
-        vwap = float((tp * df["volume"]).sum() / vol_sum)
+        vwap_series = compute_daily_session_vwap(bars)
+        vwap = float(vwap_series[-1]["value"]) if vwap_series else close
 
         # v6.0/v7.0 Sniper Liquidity-Sweep Pullback + FOMO-Chase Guard
         dist_ema20_atr = round(abs(close - ema20) / max(atr, 1e-6), 2)

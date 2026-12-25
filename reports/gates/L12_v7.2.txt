@@ -1,0 +1,15 @@
+=== [verify_upgrade] 1/3 Ruff Lint ===
+All checks passed!
+=== [verify_upgrade] 2/3 Risk Limits SHA-256 Check ===
+config/risk_limits.json: OK
+=== [verify_upgrade] 3/3 Pytest Suite ===
+........................................................................ [ 96%]
+...                                                                      [100%]
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /home/antigravity/trading_bot/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+75 passed, 1 warning in 9.27s
+=== [verify_upgrade] ALL CHECKS PASSED ===
