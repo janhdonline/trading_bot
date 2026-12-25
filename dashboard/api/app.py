@@ -103,6 +103,7 @@ class BacktestRequest(BaseModel):
     use_real_history: bool = False
     total_bars: int = Field(ge=60, le=4300, default=1500)
     bidirectional: bool = True
+    strategy: Literal["sniper_sweep", "trend_momentum"] = "sniper_sweep"
 
 
 def create_app(
@@ -113,9 +114,15 @@ def create_app(
 ) -> FastAPI:
     resolved_db = db_path or os.environ.get("QUANT_DB_PATH", "shared_state/quant.db")
 
-    risk_engine = RiskEngine(db_path=resolved_db)
+    from core.firestore_sync import FirestoreSync
+
+    firestore_sync = FirestoreSync()
+    if firestore_sync.enabled:
+        firestore_sync.restore_into_sqlite(resolved_db)
+
+    risk_engine = RiskEngine(db_path=resolved_db, firestore_sync=firestore_sync)
     registry = ModuleRegistry()
-    kb = KnowledgeBase(db_path=resolved_db)
+    kb = KnowledgeBase(db_path=resolved_db, firestore_sync=firestore_sync)
     paper_broker = PaperBroker(kb=kb, risk_engine=risk_engine, starting_equity_usd=10000.0)
     llm_client = UniversalLLMClient(config_path=llm_cfg_path)
     integrations = IntegrationsStore(config_path=integrations_cfg_path)
@@ -174,7 +181,7 @@ def create_app(
             prices = sync_worker.current_prices()
             acc = paper_broker.account_summary(prices)
             return (
-                f"<b>ApexQuantLab v5.0</b> | KS={risk_engine.kill_switch_state}\n"
+                f"<b>ApexQuantLab v6.0</b> | KS={risk_engine.kill_switch_state}\n"
                 f"Equity: ${acc['current_equity_usd']} | Day: {acc['daily_pnl_pct']}%\n"
                 f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}% / 2.50%"
             )
@@ -264,8 +271,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v5.0",
-        version="5.0.0",
+        title="Agent-Native Modular Quant OS v6.0",
+        version="6.0.0",
         lifespan=lifespan,
     )
 
@@ -334,7 +341,7 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "5.0.0",
+            "version": "6.0.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
@@ -352,9 +359,9 @@ def create_app(
         fact = await fact_builder.build(
             snap, _active_plugins(), raw_headlines=[n["title"] for n in sync_worker.news]
         )
-        verdict_hint = "WAIT"
+        verdict_hint = fact.setup_grade
         if fact.confluence_passed:
-            verdict_hint = "A+ SHORT" if fact.recommended_side == "SHORT" else "A+ LONG"
+            verdict_hint = f"{fact.setup_grade} {fact.recommended_side}"
         return {
             "symbol": sym,
             "price": round(snap.price, 4),
@@ -364,6 +371,7 @@ def create_app(
             "total_plugins": fact.total_plugins,
             "mtf_alignment": fact.mtf_alignment,
             "recommended_side": fact.recommended_side,
+            "setup_grade": fact.setup_grade,
             "regime": fact.regime,
             "rr_ratio": fact.rr_ratio,
             "passed": fact.confluence_passed,
@@ -412,6 +420,7 @@ def create_app(
                     "total_plugins": 6,
                     "mtf_alignment": "NEUTRAL",
                     "recommended_side": "NONE",
+                    "setup_grade": "NO_TRADE",
                     "regime": "RANGE",
                     "rr_ratio": 0.0,
                     "passed": False,
@@ -421,10 +430,13 @@ def create_app(
             ]
 
         return {
-            "version": "5.0.0",
+            "version": "6.0.0",
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": sync_worker.get_24h_change_pct(sym),
+            "btc_macro_bias": sync_worker.get_btc_macro_bias(),
+            "oi_delta_pct": sync_worker.oi_delta_by_symbol.get(sym, 0.0),
+            "retail_long_ratio": sync_worker.retail_long_by_symbol.get(sym, 0.5),
             "equity_usd": state["equity_usd"],
             "risk_pct": state["risk_pct"],
             "account": paper_broker.account_summary(prices),
@@ -903,7 +915,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v5.0 Test Alert (Demo Only)"
+            "ApexQuantLab v6.0 Sniper Test Alert (Demo Only)"
         )
 
     @app.post("/api/telegram/webhook")
@@ -937,6 +949,7 @@ def create_app(
             equity_usd=req.equity_usd,
             data_source=source,
             bidirectional=req.bidirectional,
+            strategy=req.strategy,
         )
 
     @app.post("/api/backup")

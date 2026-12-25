@@ -46,10 +46,16 @@ class TAIndicatorsPlugin(BasePlugin):
         adx_df = ta.adx(df["high"], df["low"], df["close"], length=14)
 
         last = df.iloc[-1]
+        prev = df.iloc[-2]
         close = float(last["close"])
+        open_px = float(last["open"])
         ema20 = float(last["ema20"]) if pd.notna(last["ema20"]) else close
         ema50 = float(last["ema50"]) if pd.notna(last["ema50"]) else close
+        ema200 = float(last["ema200"]) if pd.notna(last["ema200"]) else ema50
         rsi = float(last["rsi"]) if pd.notna(last["rsi"]) else 50.0
+        prev_rsi = float(prev["rsi"]) if pd.notna(prev["rsi"]) else 50.0
+        recent_rsi_min = float(df["rsi"].iloc[-4:-1].min()) if len(df) >= 5 else prev_rsi
+        recent_rsi_max = float(df["rsi"].iloc[-4:-1].max()) if len(df) >= 5 else prev_rsi
         atr = float(last["atr"]) if pd.notna(last["atr"]) else close * 0.01
         adx = (
             float(adx_df["ADX_14"].iloc[-1])
@@ -61,8 +67,39 @@ class TAIndicatorsPlugin(BasePlugin):
         vol_sum = float(df["volume"].sum()) or 1.0
         vwap = float((tp * df["volume"]).sum() / vol_sum)
 
-        bias_1h = "BULLISH" if close > ema20 >= ema50 else (
-            "BEARISH" if close < ema20 <= ema50 else "NEUTRAL"
+        # v6.0 Sniper Liquidity-Sweep Pullback + FOMO-Chase Guard
+        dist_ema20_atr = round(abs(close - ema20) / max(atr, 1e-6), 2)
+        fomo_chasing = dist_ema20_atr > 2.0
+        macro_ema200_bias = (
+            "BULLISH" if close > ema200 else ("BEARISH" if close < ema200 else "NEUTRAL")
+        )
+        sniper_long_ready = (
+            close > ema200
+            and recent_rsi_min < 38.0
+            and close > open_px
+            and close > float(prev["high"])
+        )
+        sniper_short_ready = (
+            close < ema200
+            and recent_rsi_max > 62.0
+            and close < open_px
+            and close < float(prev["low"])
+        )
+        if macro_ema200_bias == "BULLISH":
+            trigger_price = round(
+                float(prev["high"]) if recent_rsi_min < 40.0 else min(ema20, close * 0.992), 4
+            )
+        elif macro_ema200_bias == "BEARISH":
+            trigger_price = round(
+                float(prev["low"]) if recent_rsi_max > 60.0 else max(ema20, close * 1.008), 4
+            )
+        else:
+            trigger_price = round(ema20, 4)
+
+        bias_1h = (
+            "BULLISH"
+            if close > ema20 >= ema50
+            else ("BEARISH" if close < ema20 <= ema50 else "NEUTRAL")
         )
         bias_4h = _timeframe_bias(snapshot.ohlcv_4h) if snapshot.ohlcv_4h else bias_1h
         bias_15m = _timeframe_bias(snapshot.ohlcv_15m) if snapshot.ohlcv_15m else bias_1h
@@ -92,9 +129,18 @@ class TAIndicatorsPlugin(BasePlugin):
             score += 10.0
         elif mtf_alignment == "COUNTER_TREND":
             score -= 20.0
+        if sniper_long_ready:
+            score = max(score, 88.0)
+        elif sniper_short_ready:
+            score = min(score, 12.0)
 
         score = max(0.0, min(100.0, round(score, 2)))
         bias = "BULLISH" if score >= 60 else ("BEARISH" if score <= 40 else "NEUTRAL")
+        sweep_tag = (
+            " | SNIPER_LONG_SWEEP"
+            if sniper_long_ready
+            else (" | SNIPER_SHORT_SWEEP" if sniper_short_ready else "")
+        )
         return PluginSignal(
             module_id=self.module_id,
             score=score,
@@ -102,15 +148,22 @@ class TAIndicatorsPlugin(BasePlugin):
             confidence=min(1.0, round(adx / 40.0, 2)),
             summary=(
                 f"MTF={mtf_alignment} (4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}), "
-                f"RSI={rsi:.1f}, ADX={adx:.1f}"
+                f"RSI={rsi:.1f}, ADX={adx:.1f}{sweep_tag}"
             ),
             metrics={
                 "ema20": round(ema20, 4),
                 "ema50": round(ema50, 4),
+                "ema200": round(ema200, 4),
                 "rsi": round(rsi, 2),
                 "atr": round(atr, 4),
                 "adx": round(adx, 2),
                 "vwap": round(vwap, 4),
+                "dist_ema20_atr": dist_ema20_atr,
+                "fomo_chasing": fomo_chasing,
+                "macro_ema200_bias": macro_ema200_bias,
+                "sniper_long_ready": sniper_long_ready,
+                "sniper_short_ready": sniper_short_ready,
+                "trigger_price": trigger_price,
                 "bias_4h": bias_4h,
                 "bias_1h": bias_1h,
                 "bias_15m": bias_15m,

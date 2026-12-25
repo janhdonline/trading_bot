@@ -67,6 +67,8 @@ class FactBuilder:
             signals,
             similar_case_hit_rate=hit_rate,
             similar_case_count=case_count,
+            symbol=snapshot.symbol,
+            btc_macro_bias=snapshot.btc_macro_bias,
         )
 
         return FactSheet(
@@ -76,6 +78,8 @@ class FactBuilder:
             spread_pct=snapshot.spread_pct,
             funding_rate=snapshot.funding_rate,
             oi_delta_pct=snapshot.oi_delta_pct,
+            retail_long_ratio=snapshot.retail_long_ratio,
+            btc_macro_bias=snapshot.btc_macro_bias,
             orderbook_imbalance=snapshot.orderbook_imbalance,
             cvd_delta=snapshot.cvd_delta,
             rr_ratio=rr_ratio,
@@ -94,6 +98,10 @@ class FactBuilder:
             confluence_passed=confluence.passed,
             confluence_reasons=confluence.reasons,
             recommended_side=confluence.side,
+            setup_grade=confluence.setup_grade,
+            trigger_price=confluence.trigger_price,
+            trigger_plan=confluence.trigger_plan,
+            checklist_6pt=confluence.checklist_6pt,
             atr_14=atr_14,
             brier_score=brier_score,
         )

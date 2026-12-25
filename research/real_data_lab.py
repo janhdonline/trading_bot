@@ -59,47 +59,58 @@ async def fetch_or_load_real_history(
 async def run_real_data_audit(
     symbols: list[str] | None = None,
     total_bars: int = 4300,
-    report_path: Path = Path("reports/backtest_v5_bidirectional.md"),
+    report_path: Path = Path("reports/backtest_v6_sniper.md"),
 ) -> list[dict[str, Any]]:
     pairs = symbols or DEFAULT_SYMBOLS
-    results: list[dict[str, Any]] = []
-    long_only_results: list[dict[str, Any]] = []
+    sniper_results: list[dict[str, Any]] = []
+    v5_results: list[dict[str, Any]] = []
     for sym in pairs:
         bars, src = await fetch_or_load_real_history(sym, interval="1h", total_bars=total_bars)
-        res = await run_backtest(sym, bars, equity_usd=10000.0, data_source=src, bidirectional=True)
-        lo = await run_backtest(sym, bars, equity_usd=10000.0, data_source=src, bidirectional=False)
-        results.append(res)
-        long_only_results.append(lo)
+        s6 = await run_backtest(
+            sym,
+            bars,
+            equity_usd=10000.0,
+            data_source=src,
+            bidirectional=True,
+            strategy="sniper_sweep",
+        )
+        v5 = await run_backtest(
+            sym,
+            bars,
+            equity_usd=10000.0,
+            data_source=src,
+            bidirectional=True,
+            strategy="trend_momentum",
+        )
+        sniper_results.append(s6)
+        v5_results.append(v5)
 
     lines = [
-        "# Honest 6-Month Multi-Regime Bidirectional Audit (`v5.0` vs `v4.0` Long-Only)",
+        "# Honest 6-Month Sniper Precision Audit (`v6.0 Sniper Sweep` vs `v5.0 Trend Momentum`)",
         "",
         f"- **Generated (UTC):** `{datetime.now(timezone.utc).isoformat()}`",
         f"- **Data Source:** Real hourly OHLCV from `data-api.binance.vision` "
         f"(~{total_bars}h / pair)",
-        "- **Execution Model:** Zero-lookahead Bidirectional (`LONG` + `SHORT`), `EMA200` macro "
-        "trend gate, `1.8*ATR14` stop floor, `TP1 2.0R` (50% + Breakeven), `1.5*ATR14` trailing "
-        "runner to `TP2 3.5R`, `0.06%/side` taker fees, `0.03%` slippage, `0.75%` risk sizing via "
-        "`core/risk_engine.py`",
+        "- **v6.0 Sniper Execution Model:** Zero-lookahead Macro `EMA200` + RSI Panic Pullback "
+        "Sweep (`<36` / `>64`) + Engulfing Reversal Close, `2.2*ATR14` stop, `TP1 1.5R` "
+        "(50% + Breakeven), `TP2 2.5R` runner, `0.06%/side` taker fees, `0.03%` slippage, "
+        "`0.75%` risk sizing via `core/risk_engine.py`",
         "- **Monte Carlo:** 500 bootstrap resamples for 95th-percentile Max Drawdown",
         "",
-        "## v5.0 Bidirectional (`LONG` + `SHORT`) Summary",
+        "## v6.0 Sniper Sweep (`LONG` + `SHORT`) vs v5.0 Summary",
         "",
-        "| Pair | Bars | Trades (OOS) | Long W/R (PF) | Short W/R (PF) | Total PF | "
-        "OOS Exp % | MC P95 DD % | v5.0 Equity | v4.0 Long-Only Equity |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Pair | Bars | Sniper Trades (OOS) | Win Rate | Profit Factor | OOS Exp % | "
+        "MC P95 DD % | v6.0 Sniper Equity | v5.0 Trend Equity |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for r, lo in zip(results, long_only_results, strict=True):
-        ls = r["long_stats"]
-        ss = r["short_stats"]
+    for r, prev in zip(sniper_results, v5_results, strict=True):
+        wr = r["metrics"]["win_rate_pct"]
         lines.append(
             f"| {r['symbol']} | {r['bars_tested']} | "
-            f"{r['trades_simulated']} ({r['oos_trades']}) | "
-            f"{ls['trades']}t {ls['win_rate_pct']:.0f}% ({ls['profit_factor']:.2f}) | "
-            f"{ss['trades']}t {ss['win_rate_pct']:.0f}% ({ss['profit_factor']:.2f}) | "
+            f"{r['trades_simulated']} ({r['oos_trades']}) | {wr:.1f}% | "
             f"{r['profit_factor']:.2f} | {r['oos_expectancy_pct']:+.3f}% | "
             f"{r['monte_carlo_p95_dd_pct']:.2f}% | "
-            f"${r['ending_equity_usd']:,.2f} | ${lo['ending_equity_usd']:,.2f} |"
+            f"${r['ending_equity_usd']:,.2f} | ${prev['ending_equity_usd']:,.2f} |"
         )
     lines.extend(
         [
@@ -112,7 +123,7 @@ async def run_real_data_audit(
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text("\n".join(lines), encoding="utf-8")
-    return results
+    return sniper_results
 
 
 if __name__ == "__main__":

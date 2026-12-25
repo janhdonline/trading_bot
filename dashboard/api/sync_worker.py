@@ -124,6 +124,8 @@ class LiveSyncWorker:
         self.funding_by_symbol: dict[str, float] = {
             sym: _PAIR_PROFILES[sym]["fund"] for sym in SUPPORTED_PAIRS
         }
+        self.oi_delta_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
+        self.retail_long_by_symbol: dict[str, float] = {sym: 0.5 for sym in SUPPORTED_PAIRS}
         self.imbalance_by_symbol: dict[str, float] = {
             sym: _PAIR_PROFILES[sym]["imb"] for sym in SUPPORTED_PAIRS
         }
@@ -225,10 +227,26 @@ class LiveSyncWorker:
     def current_prices(self) -> dict[str, float]:
         return {sym: bars[-1].close for sym, bars in self.bars_by_symbol.items() if bars}
 
+    def get_btc_macro_bias(self) -> str:
+        """Compute cross-asset BTC macro leader bias from 4h/1h moving averages."""
+        bars = self.bars_4h_by_symbol.get("BTC/USDT") or self.bars_by_symbol.get("BTC/USDT") or []
+        if len(bars) < 25:
+            return "NEUTRAL"
+        closes = [b.close for b in bars]
+        cur = closes[-1]
+        ma20 = sum(closes[-20:]) / 20.0
+        ma50 = sum(closes[-min(50, len(closes)) :]) / min(50, len(closes))
+        if cur > ma20 >= ma50:
+            return "BULLISH"
+        if cur < ma20 <= ma50:
+            return "BEARISH"
+        return "NEUTRAL"
+
     def build_snapshot(self, symbol: str) -> MarketSnapshot:
         bars_1h = self.bars_by_symbol[symbol]
         last = bars_1h[-1].close
         ob = self.get_orderbook_levels(symbol)
+        btc_bias = self.get_btc_macro_bias()
         return MarketSnapshot(
             symbol=symbol,
             timeframe="1h",
@@ -237,7 +255,9 @@ class LiveSyncWorker:
             ask=round(last * 1.0001, 4),
             spread_pct=0.0002,
             funding_rate=self.funding_by_symbol.get(symbol, 0.0001),
-            oi_delta_pct=0.04 if self.imbalance_by_symbol.get(symbol, 0.0) > 0 else -0.02,
+            oi_delta_pct=self.oi_delta_by_symbol.get(symbol, 0.0),
+            retail_long_ratio=self.retail_long_by_symbol.get(symbol, 0.5),
+            btc_macro_bias=btc_bias,  # type: ignore[arg-type]
             orderbook_imbalance=self.imbalance_by_symbol.get(symbol, 0.0),
             cvd_delta=self.cvd_by_symbol.get(symbol, 0.0),
             bid_depth_usd=float(ob["bid_total_usd"]),
@@ -260,6 +280,8 @@ class LiveSyncWorker:
                 if snap.ohlcv_15m:
                     self.bars_15m_by_symbol[symbol] = snap.ohlcv_15m
                 self.funding_by_symbol[symbol] = snap.funding_rate
+                self.oi_delta_by_symbol[symbol] = snap.oi_delta_pct
+                self.retail_long_by_symbol[symbol] = snap.retail_long_ratio
                 self.imbalance_by_symbol[symbol] = snap.orderbook_imbalance
                 self.cvd_by_symbol[symbol] = snap.cvd_delta
                 self.orderbook_by_symbol[symbol] = bundle["orderbook_levels"]

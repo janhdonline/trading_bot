@@ -19,3 +19,5 @@ logs/*.jsonl
 !shared_state/.gitkeep
 !reports/gates/.gitkeep
 !reports/ui/.gitkeep
+
+.firebaserc

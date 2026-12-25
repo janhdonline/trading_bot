@@ -15,6 +15,7 @@ class KnowledgeBase:
         self,
         db_path: str | Path = "shared_state/quant.db",
         audit_log_path: str | Path | None = None,
+        firestore_sync: Any = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.audit_log_path = (
@@ -22,7 +23,12 @@ class KnowledgeBase:
             if audit_log_path
             else self.db_path.parent / "decisions_audit.jsonl"
         )
+        self.firestore_sync = firestore_sync
         init_db(self.db_path)
+
+    def _sync_doc(self, collection: str, doc_id: str, payload: dict[str, Any]) -> None:
+        if self.firestore_sync is not None and hasattr(self.firestore_sync, "upsert_doc"):
+            self.firestore_sync.upsert_doc(collection, doc_id, payload)
 
     def _append_audit_log(self, payload: dict[str, Any]) -> None:
         try:
@@ -68,6 +74,26 @@ class KnowledgeBase:
                     created_at,
                 ),
             )
+        self._sync_doc(
+            "trade_journal",
+            dossier.dossier_id,
+            {
+                "id": dossier.dossier_id,
+                "symbol": dossier.symbol,
+                "verdict": dossier.verdict,
+                "status": status,
+                "regime": regime,
+                "entry_price": dossier.entry_price,
+                "stop_loss": dossier.stop_loss,
+                "take_profit_1": dossier.take_profit_1,
+                "rr_ratio": dossier.rr_ratio,
+                "position_size_usd": pos_usd,
+                "risk_amount_usd": risk_usd,
+                "confidence": dossier.confidence,
+                "summary": dossier.summary,
+                "created_at": created_at,
+            },
+        )
         self._append_audit_log(
             {
                 "timestamp_utc": created_at,
@@ -98,6 +124,7 @@ class KnowledgeBase:
         autopsy: str | None = None
         if outcome_24h_pct is not None and outcome_24h_pct < 0:
             autopsy = self._generate_loss_autopsy(record_id, outcome_24h_pct)
+        row_dict: dict[str, Any] | None = None
         with db_session(self.db_path) as conn:
             conn.execute(
                 """
@@ -110,6 +137,13 @@ class KnowledgeBase:
                 """,
                 (outcome_1h_pct, outcome_6h_pct, outcome_24h_pct, autopsy, record_id),
             )
+            row = conn.execute(
+                "SELECT * FROM trade_journal WHERE id = ?", (record_id,)
+            ).fetchone()
+            if row:
+                row_dict = dict(row)
+        if row_dict:
+            self._sync_doc("trade_journal", record_id, row_dict)
         return autopsy
 
     def _generate_loss_autopsy(self, record_id: str, outcome_24h_pct: float) -> str:
@@ -253,7 +287,7 @@ class KnowledgeBase:
                     opened_at,
                 ),
             )
-        return {
+        pos_doc = {
             "id": position_id,
             "symbol": symbol,
             "side": clean_side,
@@ -261,6 +295,7 @@ class KnowledgeBase:
             "stop_loss": stop_loss,
             "take_profit_1": take_profit_1,
             "take_profit_2": take_profit_2,
+            "tp1_hit": 0,
             "qty": qty,
             "notional_usd": notional_usd,
             "risk_usd": risk_usd,
@@ -268,6 +303,8 @@ class KnowledgeBase:
             "status": "OPEN",
             "opened_at": opened_at,
         }
+        self._sync_doc("demo_positions", position_id, pos_doc)
+        return pos_doc
 
     def get_open_portfolio_heat_pct(self) -> float:
         with db_session(self.db_path) as conn:
@@ -311,6 +348,7 @@ class KnowledgeBase:
         return out
 
     def close_demo_position(self, position_id: str, exit_price: float) -> dict[str, Any] | None:
+        closed_row: dict[str, Any] | None = None
         with db_session(self.db_path) as conn:
             row = conn.execute(
                 "SELECT * FROM demo_positions WHERE id = ? AND status = 'OPEN'",
@@ -338,6 +376,13 @@ class KnowledgeBase:
                 """,
                 (exit_price, total_pnl, closed_at, position_id),
             )
+            updated_row = conn.execute(
+                "SELECT * FROM demo_positions WHERE id = ?", (position_id,)
+            ).fetchone()
+            if updated_row:
+                closed_row = dict(updated_row)
+        if closed_row:
+            self._sync_doc("demo_positions", position_id, closed_row)
         self.update_outcomes(position_id, outcome_24h_pct=pnl_pct)
         return {
             "id": position_id,

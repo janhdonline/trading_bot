@@ -1,0 +1,41 @@
+rules_version = '2';
+
+// Assumed Data Model (Server-Only Cloud Run Persistence for ApexQuantLab v6.0):
+// - Collection `system_state` (ID: singleton keys such as `kill_switch`, `account_equity`)
+//     -> fields: key: string (required, size <= 64), value: string (required, size <= 2048), updated_at: string (required, size <= 64)
+// - Collection `demo_positions` (ID: position UUID string)
+//     -> fields: id: string (required, size <= 64), symbol: string (required, size <= 24), side: string (required, LONG|SHORT),
+//        entry_price: number (required), stop_loss: number (required), take_profit_1: number (required),
+//        quantity: number (required), notional_usd: number (required), risk_pct: number (required),
+//        risk_usd: number (required), status: string (required, OPEN|CLOSED), opened_at: string (required, size <= 64),
+//        closed_at: string (optional, size <= 64), close_price: number (optional), realized_pnl_usd: number (optional)
+// - Collection `trade_journal` (ID: numeric/string entry ID)
+//     -> fields: id: string (required, size <= 64), symbol: string (required, size <= 24), verdict: string (required, size <= 64),
+//        status: string (required, size <= 32), entry_price: number (required), summary: string (required, size <= 4000),
+//        created_at: string (required, size <= 64)
+//
+// Access Matrix:
+// All collections (`system_state`, `demo_positions`, `trade_journal`) are strictly server-only.
+// - get, list, create, update, delete: server-only via Cloud Run backend IAM service account
+//   (`core/firestore_sync.py` REST API). No browser/client Firebase SDK is configured or permitted.
+// - All client SDK requests are explicitly denied (`if false`).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /system_state/{docId} {
+      allow read, write: if false;
+    }
+
+    match /demo_positions/{positionId} {
+      allow read, write: if false;
+    }
+
+    match /trade_journal/{entryId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from core.schemas import PluginSignal
 
@@ -24,10 +24,14 @@ class ConfluenceResult:
     passed: bool
     reasons: list[str]
     side: Literal["LONG", "SHORT", "NONE"] = "NONE"
+    setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
+    trigger_price: float | None = None
+    trigger_plan: str = ""
+    checklist_6pt: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ConfluenceGate:
-    """Bidirectional high-selectivity gate: LONG in bull, SHORT in bear, WAIT in chop."""
+    """v6.0 Sniper Precision Gate: BTC Leader + Bidirectional Alignment + 6-Pt Checklist."""
 
     def __init__(
         self,
@@ -44,6 +48,8 @@ class ConfluenceGate:
         signals: list[PluginSignal],
         similar_case_hit_rate: float | None = None,
         similar_case_count: int = 0,
+        symbol: str = "",
+        btc_macro_bias: str = "NEUTRAL",
     ) -> ConfluenceResult:
         ok_signals = [s for s in signals if s.ok]
         if not ok_signals:
@@ -55,8 +61,11 @@ class ConfluenceGate:
                 passed=False,
                 reasons=["No healthy plugin signals available"],
                 side="NONE",
+                setup_grade="NO_TRADE",
+                trigger_plan="Wait — live plugin telemetry unavailable.",
             )
 
+        by_id = {s.module_id: s for s in ok_signals}
         long_weighted = 0.0
         short_weighted = 0.0
         total_w = 0.0
@@ -87,12 +96,26 @@ class ConfluenceGate:
             if sig.module_id == "ml_regime_calibrator":
                 regime_quality = str(sig.metrics.get("regime_quality", "TRANSITION"))
 
+        ta_m = by_id["ta_indicators"].metrics if "ta_indicators" in by_id else {}
+        sniper_long = bool(ta_m.get("sniper_long_ready", False))
+        sniper_short = bool(ta_m.get("sniper_short_ready", False))
+        fomo_chasing = bool(ta_m.get("fomo_chasing", False))
+        macro_bias = str(ta_m.get("macro_ema200_bias", "NEUTRAL"))
+        trigger_px = float(ta_m["trigger_price"]) if ta_m.get("trigger_price") else None
+
         long_score = round(long_weighted / total_w, 2) if total_w > 0 else 0.0
         short_score = round(short_weighted / total_w, 2) if total_w > 0 else 0.0
+        if sniper_long:
+            long_score = min(98.0, round(long_score + 6.0, 2))
+        if sniper_short:
+            short_score = min(98.0, round(short_score + 6.0, 2))
+
         long_aligned = sum(1 for s in ok_signals if s.bias == "BULLISH" and s.score >= 60.0)
         short_aligned = sum(
             1 for s in ok_signals if s.bias == "BEARISH" and (s.score <= 40.0 or s.score >= 60.0)
         )
+
+        is_alt = bool(symbol) and symbol != "BTC/USDT"
 
         def _check_side(
             side_name: str,
@@ -104,6 +127,10 @@ class ConfluenceGate:
             errs: list[str] = []
             if side_vetoes:
                 errs.append(f"Plugin veto active: {', '.join(side_vetoes)}")
+            if is_alt and side_name == "LONG" and btc_macro_bias == "BEARISH":
+                errs.append("BTC Macro Leader is BEARISH (avoid counter-BTC altcoin LONG)")
+            if is_alt and side_name == "SHORT" and btc_macro_bias == "BULLISH":
+                errs.append("BTC Macro Leader is BULLISH (avoid counter-BTC altcoin SHORT)")
             if mtf_alignment in disallowed_mtf:
                 errs.append(f"MTF misaligned for {side_name} ({mtf_alignment})")
             if regime_quality == "CHOP_NOISE":
@@ -136,51 +163,142 @@ class ConfluenceGate:
         short_passed = len(short_reasons) == 0
 
         if long_passed and (not short_passed or long_score >= short_score):
-            return ConfluenceResult(
-                score=long_score,
-                aligned_plugins=long_aligned,
-                total_plugins=len(ok_signals),
-                mtf_alignment=mtf_alignment,
-                passed=True,
-                reasons=[
-                    f"A+ LONG Confluence passed ({long_score:.1f}/100, "
-                    f"{long_aligned}/{len(ok_signals)} aligned)"
-                ],
-                side="LONG",
-            )
+            cand_side: Literal["LONG", "SHORT"] = "LONG"
+            chosen_score = long_score
+            chosen_aligned = long_aligned
+            chosen_passed = True
+            chosen_reasons = [
+                f"A+ LONG Confluence passed ({long_score:.1f}/100, "
+                f"{long_aligned}/{len(ok_signals)} aligned)"
+            ]
+        elif short_passed:
+            cand_side = "SHORT"
+            chosen_score = short_score
+            chosen_aligned = short_aligned
+            chosen_passed = True
+            chosen_reasons = [
+                f"A+ SHORT Confluence passed ({short_score:.1f}/100, "
+                f"{short_aligned}/{len(ok_signals)} aligned)"
+            ]
+        else:
+            prefer_short = mtf_alignment == "ALIGNED_BEAR" or short_aligned > long_aligned
+            cand_side = "SHORT" if prefer_short else "LONG"
+            chosen_score = short_score if prefer_short else long_score
+            chosen_aligned = short_aligned if prefer_short else long_aligned
+            chosen_passed = False
+            chosen_reasons = short_reasons if prefer_short else long_reasons
 
-        if short_passed:
-            return ConfluenceResult(
-                score=short_score,
-                aligned_plugins=short_aligned,
-                total_plugins=len(ok_signals),
-                mtf_alignment=mtf_alignment,
-                passed=True,
-                reasons=[
-                    f"A+ SHORT Confluence passed ({short_score:.1f}/100, "
-                    f"{short_aligned}/{len(ok_signals)} aligned)"
-                ],
-                side="SHORT",
-            )
+        # Build 6-Point Pre-Trade Confirmation Matrix
+        of_sig = by_id.get("orderflow_radar")
+        dv_sig = by_id.get("derivatives_radar")
+        ms_sig = by_id.get("market_structure")
+        mc_sig = by_id.get("macro_regime")
 
-        # Neither passed: report the dominant candidate's diagnostics
-        prefer_short = mtf_alignment == "ALIGNED_BEAR" or short_aligned > long_aligned
-        if prefer_short:
-            return ConfluenceResult(
-                score=short_score,
-                aligned_plugins=short_aligned,
-                total_plugins=len(ok_signals),
-                mtf_alignment=mtf_alignment,
-                passed=False,
-                reasons=short_reasons,
-                side="NONE",
+        btc_ok = (not is_alt) or (
+            (cand_side == "LONG" and btc_macro_bias != "BEARISH")
+            or (cand_side == "SHORT" and btc_macro_bias != "BULLISH")
+        )
+        macro_ok = (cand_side == "LONG" and macro_bias == "BULLISH") or (
+            cand_side == "SHORT" and macro_bias == "BEARISH"
+        )
+        value_ok = (not fomo_chasing) and (
+            (cand_side == "LONG" and sniper_long)
+            or (cand_side == "SHORT" and sniper_short)
+            or not fomo_chasing
+        )
+        of_ok = of_sig is not None and (
+            (cand_side == "LONG" and of_sig.bias == "BULLISH")
+            or (cand_side == "SHORT" and of_sig.bias == "BEARISH")
+        )
+        dv_m = dv_sig.metrics if dv_sig else {}
+        retail_ok = not (
+            (cand_side == "LONG" and bool(dv_m.get("crowded_retail_long", False)))
+            or (cand_side == "SHORT" and bool(dv_m.get("crowded_retail_short", False)))
+        )
+        smart_ok = (
+            retail_ok
+            and (dv_sig is None or dv_sig.veto_reason is None)
+            or (
+                cand_side == "SHORT"
+                and dv_sig is not None
+                and dv_sig.veto_reason == "VETO_CROWDED_FUNDING"
             )
+        )
+        rr_val = float(ms_sig.metrics.get("rr_ratio", 0.0)) if ms_sig else 0.0
+        macro_clear = mc_sig is None or mc_sig.veto_reason != "VETO_MACRO_WINDOW"
+        risk_ok = rr_val >= 2.0 and macro_clear
+
+        checklist_6pt = [
+            {
+                "label": "BTC Macro Leader",
+                "ok": btc_ok,
+                "detail": "BTC itself" if not is_alt else f"BTC is {btc_macro_bias}",
+            },
+            {
+                "label": "EMA200 Macro Trend",
+                "ok": macro_ok,
+                "detail": f"EMA200={macro_bias} ({mtf_alignment})",
+            },
+            {
+                "label": "Sniper Value Zone",
+                "ok": value_ok and (sniper_long or sniper_short or not fomo_chasing),
+                "detail": (
+                    "SNIPER SWEEP READY"
+                    if (sniper_long or sniper_short)
+                    else ("FOMO CHASE (>2 ATR)" if fomo_chasing else "In Value Zone")
+                ),
+            },
+            {
+                "label": "L2 Orderflow & CVD",
+                "ok": of_ok,
+                "detail": of_sig.summary if of_sig else "Unavailable",
+            },
+            {
+                "label": "Smart Money OI/Ratio",
+                "ok": smart_ok,
+                "detail": dv_sig.summary if dv_sig else "Unavailable",
+            },
+            {
+                "label": "R:R >= 2.0 & Macro",
+                "ok": risk_ok,
+                "detail": f"R:R 1:{rr_val:.2f} | {'Clean' if macro_clear else 'FOMC/CPI VETO'}",
+            },
+        ]
+
+        if chosen_passed:
+            is_s_tier = chosen_score >= 90.0 or (
+                (cand_side == "LONG" and sniper_long) or (cand_side == "SHORT" and sniper_short)
+            )
+            setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = (
+                "S-TIER" if is_s_tier else "A+"
+            )
+            trigger_plan = (
+                f"GO {cand_side} ({setup_grade}): All gates aligned. "
+                "Risk 0.5%–0.75%, book 50% at TP1 -> move SL to Breakeven."
+            )
+        else:
+            setup_grade = "WATCHLIST" if chosen_score >= 70.0 else "NO_TRADE"
+            if trigger_px:
+                action_word = (
+                    "bullish reclaim above" if cand_side == "LONG" else "bearish break below"
+                )
+                trigger_plan = (
+                    f"WAIT — Do NOT force entry. Set alert for {action_word} "
+                    f"${trigger_px:,.4f} with BTC {btc_macro_bias} alignment."
+                )
+            else:
+                trigger_plan = f"WAIT — {chosen_reasons[0]}"
+
         return ConfluenceResult(
-            score=long_score,
-            aligned_plugins=long_aligned,
+            score=chosen_score,
+            aligned_plugins=chosen_aligned,
             total_plugins=len(ok_signals),
             mtf_alignment=mtf_alignment,
-            passed=False,
-            reasons=long_reasons,
-            side="NONE",
+            passed=chosen_passed,
+            reasons=chosen_reasons,
+            side=cand_side if chosen_passed else "NONE",
+            setup_grade=setup_grade,
+            trigger_price=trigger_px,
+            trigger_plan=trigger_plan,
+            checklist_6pt=checklist_6pt,
         )

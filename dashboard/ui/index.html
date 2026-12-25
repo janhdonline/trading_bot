@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ApexQuantLab v5.0 — Bidirectional Quant Terminal</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v5.0 Bidirectional Real-Data Pro Trading Terminal (Demo Mode)" />
+  <title>ApexQuantLab v6.0 — Sniper Precision Quant Terminal</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v6.0 Sniper Precision Decision Terminal (Demo Mode)" />
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -27,6 +27,10 @@
       --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      overflow-x: hidden;
+      max-width: 100%;
+    }
     body {
       font-family: var(--sans);
       background: var(--bg);
@@ -111,7 +115,7 @@
       display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr));
       gap: 10px; margin-bottom: 14px; overflow-x: auto;
     }
-    @media (max-width: 900px) { .scanner-strip { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 900px) { .scanner-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .scan-card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
       padding: 10px 12px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
@@ -125,19 +129,21 @@
     .scan-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
 
     /* Workspace Grid */
-    .workspace { display: grid; grid-template-columns: 1.48fr 1fr; gap: 14px; align-items: start; }
-    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .workspace > * { min-width: 0; max-width: 100%; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
     .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    @media (max-width: 1024px) { .workspace { grid-template-columns: 1fr; } }
+    @media (max-width: 1024px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 640px) {
       .two-col { grid-template-columns: 1fr; }
+      .calc-controls { grid-template-columns: 1fr; }
       header { padding: 10px 12px; }
-      main { padding: 10px 12px 76px; }
+      main { padding: 10px 10px 76px; overflow-x: hidden; }
       nav.top-nav { display: none; }
       .mobile-nav { display: grid; }
     }
 
-    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; max-width: 100%; overflow: hidden; }
     .panel + .panel { margin-top: 14px; }
     .panel-hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
     .panel-title { font-size: 13px; font-weight: 600; color: #dbe3ef; letter-spacing: 0.01em; }
@@ -156,8 +162,8 @@
       padding: 4px 8px; font-size: 11px; font-weight: 600; border-radius: 5px; cursor: pointer;
     }
     .chip-toggle.on { border-color: var(--blue); color: #93c5fd; background: var(--blue-soft); }
-    #chart-box { width: 100%; height: 420px; border-radius: 6px; overflow: hidden; }
-    @media (max-width: 640px) { #chart-box { height: 300px; } }
+    #chart-box { width: 100%; max-width: 100%; height: 420px; border-radius: 6px; overflow: hidden; }
+    @media (max-width: 640px) { #chart-box { height: 280px; } }
 
     /* Visual L2 Depth Bar */
     .l2-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
@@ -167,7 +173,7 @@
     .l2-ask { background: var(--red); transition: width 0.3s ease; }
 
     /* Verdict & Circular Gauge */
-    .verdict-row { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 8px; margin-bottom: 12px; background: var(--surface-2); border: 1px solid var(--border-strong); }
+    .verdict-row { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 8px; margin-bottom: 12px; background: var(--surface-2); border: 1px solid var(--border-strong); max-width: 100%; }
     .verdict-row.buy { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.45); }
     .verdict-row.short { background: rgba(239, 68, 68, 0.13); border-color: rgba(239, 68, 68, 0.55); }
     .verdict-row.trap { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.4); }
@@ -175,6 +181,7 @@
     .gauge-box { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
     .gauge-val { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; }
     .gauge-val span { font-size: 9px; color: var(--muted); font-weight: 500; }
+    .verdict-info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
     .verdict-info h2 { font-size: 16px; font-weight: 700; margin-bottom: 3px; }
     .verdict-info p { font-size: 12px; color: var(--muted); line-height: 1.4; }
 
@@ -191,15 +198,15 @@
     .rr-risk { background: var(--red); }
     .rr-reward { background: var(--green); }
     .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; }
-    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px 9px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px 9px; min-width: 0; }
     .kpi .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
     .kpi .val { font-size: 14px; font-weight: 700; margin-top: 2px; }
 
     /* 6-Layer Signal Inspector */
     .layer-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
     .layer-item { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
-    .layer-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 4px; }
-    .layer-summary { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .layer-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 4px; gap: 6px; flex-wrap: wrap; }
+    .layer-summary { font-size: 11px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
     .bar-track { height: 5px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
     .bar-fill { height: 100%; background: var(--blue); transition: width 0.25s ease; }
     .bar-fill.high { background: var(--green); }
@@ -225,10 +232,10 @@
     }
     input[type="range"] { padding: 0; border: none; accent-color: var(--blue); background: transparent; }
     label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
-    .status-msg { font-size: 12px; color: #93c5fd; margin-top: 8px; min-height: 16px; }
+    .status-msg { font-size: 12px; color: #93c5fd; margin-top: 8px; min-height: 16px; overflow-wrap: anywhere; }
 
     /* Tables & Lists */
-    .table-wrap { overflow-x: auto; }
+    .table-wrap { overflow-x: auto; max-width: 100%; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; }
@@ -242,6 +249,20 @@
       display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
       margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
     }
+    .check-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-bottom: 12px; max-width: 100%; }
+    @media (max-width: 640px) { .check-grid { grid-template-columns: minmax(0, 1fr); } }
+    .chk-pill {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px;
+      padding: 6px 8px; border-radius: 6px; background: var(--bg);
+      border: 1px solid var(--border); font-size: 11px; min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+    }
+    .chk-pill.ok { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.06); }
+    .chk-pill.no { border-color: rgba(239, 68, 68, 0.28); }
+    .trigger-box {
+      background: rgba(59, 130, 246, 0.09); border: 1px solid rgba(59, 130, 246, 0.35);
+      border-radius: 8px; padding: 9px 11px; margin-bottom: 12px; font-size: 12px; line-height: 1.45;
+      max-width: 100%; overflow-wrap: anywhere;
+    }
   </style>
 </head>
 <body>
@@ -249,7 +270,7 @@
     <div class="hdr-left">
       <div class="logo">
         <h1>ApexQuantLab</h1>
-        <span class="tag blue">v5.0</span>
+        <span class="tag blue">v6.0</span>
         <span class="tag green">DEMO</span>
       </div>
       <div class="hero-ticker">
@@ -260,8 +281,9 @@
     </div>
 
     <div class="hdr-right">
+      <span id="btc-leader-tag" class="tag blue" title="Cross-Asset BTC Macro Leader Filter">BTC: NEUTRAL</span>
       <span id="acct-tag" class="tag mono" title="Live Demo Equity & Daily PnL (-2.0% Auto Kill-Switch)">EQ: $10,000 | DAY: +0.00%</span>
-      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Same-Dir Cap: 1.50%)">
+      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Same-Dir Cap: 2.00%)">
         <div class="heat-top"><span>Portfolio Heat</span><span id="heat-label" class="mono">0.00% / 2.50%</span></div>
         <div class="heat-track"><div id="heat-fill" class="heat-fill" style="width:0%"></div></div>
       </div>
@@ -311,7 +333,7 @@
             <div class="l2-wrap">
               <div class="l2-meta">
                 <span><strong>L2 Orderbook Depth</strong> (<span id="ob-bid-pct" class="pos mono">50%</span> Bids vs <span id="ob-ask-pct" class="neg mono">50%</span> Asks)</span>
-                <span>Imbalance: <strong id="ob-imb" class="mono">0.0%</strong> &nbsp;|&nbsp; CVD Delta: <strong id="ob-cvd" class="mono">0.0</strong></span>
+                <span>Imb: <strong id="ob-imb" class="mono">0.0%</strong> &nbsp;|&nbsp; CVD: <strong id="ob-cvd" class="mono">0.0</strong> &nbsp;|&nbsp; OI 1h: <strong id="sm-oi" class="mono">0.00%</strong> &nbsp;|&nbsp; Retail Long: <strong id="sm-retail" class="mono">50.0%</strong></span>
               </div>
               <div class="l2-bar">
                 <div id="l2-bid-bar" class="l2-bid" style="width:50%"></div>
@@ -331,8 +353,11 @@
 
         <div class="panel">
           <div class="panel-hdr">
-            <span class="panel-title">6-Layer Co-Pilot Dossier</span>
-            <span id="mtf-badge" class="tag blue">MTF: NEUTRAL</span>
+            <span class="panel-title">v6.0 Sniper Precision Dossier</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span id="grade-badge" class="tag">NO_TRADE</span>
+              <span id="mtf-badge" class="tag blue">MTF: NEUTRAL</span>
+            </div>
           </div>
 
           <div id="verdict-card" class="verdict-row wait">
@@ -347,11 +372,19 @@
             <div class="verdict-info">
               <h2 id="verdict-title">WAIT — NO CLEAR EDGE</h2>
               <p id="dossier-summary">Run Deep Analyze or Scan All 5 Pairs to evaluate setups.</p>
+              <div id="empirical-badge" style="font-size:11px;color:#93c5fd;margin-top:4px;" class="mono"></div>
             </div>
           </div>
 
+          <div class="trigger-box" id="trigger-plan-box">
+            <strong>Action Plan:</strong> <span id="trigger-plan-text">Click Deep Analyze (6-Layer) to compute exact trigger price and 6-point confirmation.</span>
+          </div>
+
+          <div class="checklist-title" style="margin-bottom:6px;">6-Point Pre-Trade Confirmation Shield</div>
+          <div class="check-grid" id="checklist-6pt"></div>
+
           <div class="checklist">
-            <div class="checklist-title">Confluence Gate Checklist (Target &ge; 85/100 &amp; 4/6 Aligned)</div>
+            <div class="checklist-title">Confluence Gate Diagnostics (Target &ge; 85/100 &amp; 4/6 Aligned)</div>
             <ul id="missing-list"><li>Click Deep Analyze to inspect all 6 uncorrelated layers.</li></ul>
           </div>
 
@@ -387,6 +420,7 @@
           <div class="btn-row" style="margin-bottom:12px;">
             <button class="btn" id="btn-analyze">Deep Analyze (6-Layer)</button>
             <button class="btn green" id="btn-open-pos">Open Demo LONG</button>
+            <button class="btn ghost" id="btn-copy-ticket">Copy Ticket</button>
             <button class="btn ghost" id="btn-reject">Shadow Reject</button>
           </div>
           <div class="status-msg" id="hub-status" style="margin-top:0;margin-bottom:10px;"></div>
@@ -492,9 +526,13 @@
     <section id="tab-journal" class="tab">
       <div class="panel">
         <div class="panel-hdr">
-          <span class="panel-title">Bidirectional Walk-Forward OOS &amp; 500x Monte Carlo Lab (EMA200 + 1.8x ATR + Fees/Slip)</span>
+          <span class="panel-title">Walk-Forward OOS &amp; 500x Monte Carlo Lab (v6.0 Sniper Sweep + Fees/Slip)</span>
           <div class="btn-row">
-            <button class="btn sm" id="btn-backtest-real">Run 6-Month Bidirectional (4,300h + MC)</button>
+            <select id="bt-strategy" style="width:auto;padding:5px 8px;font-size:11px;margin:0;">
+              <option value="sniper_sweep" selected>Sniper Sweep (v6.0)</option>
+              <option value="trend_momentum">Trend Momentum (v5.0)</option>
+            </select>
+            <button class="btn sm" id="btn-backtest-real">Run 6-Month Walk-Forward (4,300h + MC)</button>
             <button class="btn ghost sm" id="btn-backtest">Quick Window Test</button>
             <button class="btn ghost sm" id="btn-eval-journal">Score Pending Outcomes</button>
             <button class="btn ghost sm" id="btn-backup-db">Backup DB Now</button>
@@ -754,6 +792,12 @@
 
       const acc = st.account || { current_equity_usd: 10000, daily_pnl_pct: 0 };
       const dp = Number(acc.daily_pnl_pct || 0);
+      const btcBias = st.btc_macro_bias || 'NEUTRAL';
+      const btcTag = document.getElementById('btc-leader-tag');
+      if (btcTag) {
+        btcTag.textContent = 'BTC: ' + btcBias;
+        btcTag.className = 'tag ' + (btcBias === 'BULLISH' ? 'green' : (btcBias === 'BEARISH' ? 'red' : 'blue'));
+      }
       const acctEl = document.getElementById('acct-tag');
       acctEl.textContent = `EQ: $${Number(acc.current_equity_usd || 10000).toLocaleString()} | DAY: ${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%`;
       acctEl.className = 'tag mono ' + (dp <= -1.5 ? 'red' : (dp > 0 ? 'green' : ''));
@@ -785,14 +829,15 @@
         const c = Number(item.change_24h_pct || 0);
         const sc = Number(item.confluence_score || 0);
         const badgeCls = item.passed ? (item.recommended_side === 'SHORT' ? 'red' : 'green') : (sc >= 75 ? 'amber' : '');
+        const gradeTxt = item.setup_grade && item.setup_grade !== 'NO_TRADE' ? item.setup_grade : item.verdict_hint;
         return `<div class="scan-card ${isAct ? 'active' : ''}" onclick="selectPair('${esc(item.symbol)}')">
-          <div class="scan-top"><span class="scan-sym">${esc(item.symbol.replace('/USDT',''))}</span><span class="tag ${badgeCls}">${esc(item.verdict_hint)}</span></div>
+          <div class="scan-top"><span class="scan-sym">${esc(item.symbol.replace('/USDT',''))}</span><span class="tag ${badgeCls}">${esc(gradeTxt)}</span></div>
           <div class="scan-mid"><span class="scan-px mono">${fmtPx(item.price)}</span><span class="mono ${c >= 0 ? 'pos' : 'neg'}" style="font-size:11px;">${c >= 0 ? '+' : ''}${c.toFixed(2)}%</span></div>
           <div class="scan-foot"><span>Score: <strong class="mono">${sc.toFixed(1)}</strong></span><span>${esc(item.mtf_alignment)}</span></div>
         </div>`;
       }).join('');
 
-      // L2 Depth Bar
+      // L2 Depth Bar + Bybit Smart Money
       const ob = st.orderbook_levels || { bid_pct: 50 };
       const bidPct = Number(ob.bid_pct || 50);
       document.getElementById('ob-bid-pct').textContent = bidPct.toFixed(1) + '%';
@@ -801,11 +846,29 @@
       document.getElementById('l2-ask-bar').style.width = (100 - bidPct) + '%';
       document.getElementById('ob-imb').textContent = ((st.orderbook_imbalance || 0) * 100).toFixed(1) + '%';
       document.getElementById('ob-cvd').textContent = ((st.cvd_delta || 0) >= 0 ? '+' : '') + Number(st.cvd_delta || 0).toFixed(1);
+      const oiDeltaPct = Number(st.oi_delta_pct || 0) * 100;
+      const smOiEl = document.getElementById('sm-oi');
+      if (smOiEl) {
+        smOiEl.textContent = (oiDeltaPct >= 0 ? '+' : '') + oiDeltaPct.toFixed(2) + '%';
+        smOiEl.className = 'mono ' + (oiDeltaPct > 0.5 ? 'pos' : (oiDeltaPct < -0.5 ? 'neg' : ''));
+      }
+      const retailLong = Number(st.retail_long_ratio != null ? st.retail_long_ratio : 0.5) * 100;
+      const smRetEl = document.getElementById('sm-retail');
+      if (smRetEl) {
+        smRetEl.textContent = retailLong.toFixed(1) + '%';
+        smRetEl.className = 'mono ' + (retailLong >= 70 ? 'neg' : (retailLong <= 30 ? 'pos' : ''));
+      }
 
       // Confluence Gauge & Verdict
       const cf = st.confluence || {};
       const score = Number(cf.score || 0);
       const d = st.dossier || {};
+      const grade = d.setup_grade || cf.setup_grade || 'NO_TRADE';
+      const gBadge = document.getElementById('grade-badge');
+      if (gBadge) {
+        gBadge.textContent = grade;
+        gBadge.className = 'tag ' + (grade === 'S-TIER' || grade === 'A+' ? 'green' : (grade === 'WATCHLIST' ? 'amber' : ''));
+      }
       document.getElementById('mtf-badge').textContent = 'MTF: ' + (cf.mtf_alignment || 'NEUTRAL');
       document.getElementById('gauge-num').textContent = score.toFixed(0);
       const arc = document.getElementById('gauge-arc');
@@ -818,6 +881,30 @@
       vCard.className = 'verdict-row ' + vCls;
       document.getElementById('verdict-title').textContent = vTxt;
       document.getElementById('dossier-summary').textContent = d.summary || '';
+
+      const empEl = document.getElementById('empirical-badge');
+      if (empEl) {
+        const emp = d.empirical_edge || {};
+        empEl.textContent = emp.win_rate_pct
+          ? `6M Real Sniper Edge (${d.symbol || st.symbol}): ${emp.win_rate_pct}% WR · PF ${emp.profit_factor} · MC P95 DD ${emp.mc_p95_dd_pct}%`
+          : '';
+      }
+
+      const planEl = document.getElementById('trigger-plan-text');
+      if (planEl) {
+        planEl.textContent = d.trigger_plan || cf.trigger_plan || 'Click Deep Analyze (6-Layer) to compute exact trigger price and 6-point confirmation.';
+      }
+
+      const chkEl = document.getElementById('checklist-6pt');
+      if (chkEl) {
+        const items = (d.checklist_6pt && d.checklist_6pt.length) ? d.checklist_6pt : (cf.checklist_6pt || []);
+        chkEl.innerHTML = items.length
+          ? items.map(it => {
+              const ok = Boolean(it.ok ?? it.passed);
+              return `<div class="chk-pill ${ok ? 'ok' : 'no'}"><span><strong class="${ok ? 'pos' : 'neg'}">${ok ? '✓' : '✕'}</strong> ${esc(it.label)}</span><span class="mono" style="color:var(--muted);">${esc(it.detail)}</span></div>`;
+            }).join('')
+          : '<div style="font-size:11px;color:var(--muted);grid-column:1/-1;">Click Deep Analyze to evaluate all 6 pre-trade shields.</div>';
+      }
 
       if (d.symbol === st.symbol && (d.side === 'SHORT' || cf.mtf_alignment === 'ALIGNED_BEAR')) {
         setSelectedSide('SHORT');
@@ -1019,6 +1106,34 @@
         : (d.detail || 'Blocked by RiskEngine');
       await refreshState();
     };
+    document.getElementById('btn-copy-ticket').onclick = async () => {
+      const sym = lastState?.symbol || 'BTC/USDT';
+      const d = lastState?.dossier || {};
+      const candles = lastState?.candles || [];
+      const curPx = candles.length ? candles[candles.length - 1].close : 0;
+      const isShort = selectedSide === 'SHORT';
+      const entry = (d.symbol === sym && d.entry_price > 0) ? d.entry_price : curPx;
+      const sl = (d.symbol === sym && d.stop_loss > 0 && ((isShort && d.stop_loss > entry) || (!isShort && d.stop_loss < entry)))
+        ? d.stop_loss : (isShort ? entry * 1.02 : entry * 0.98);
+      const dist = Math.abs(entry - sl);
+      const tp1 = (d.symbol === sym && d.take_profit_1 > 0 && ((isShort && d.take_profit_1 < entry) || (!isShort && d.take_profit_1 > entry)))
+        ? d.take_profit_1 : (isShort ? entry - dist * 1.5 : entry + dist * 1.5);
+      const tp2 = (d.symbol === sym && d.take_profit_2 > 0)
+        ? d.take_profit_2 : (isShort ? entry - dist * 2.5 : entry + dist * 2.5);
+      const eq = Math.max(100, Number(document.getElementById('equity-input').value) || 10000);
+      const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
+      const riskUsd = eq * rPct;
+      const sizeUsd = dist > 0 ? (riskUsd / dist) * entry : 0;
+      const ticket = `[ApexQuantLab v6.0] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(ticket);
+        }
+        document.getElementById('hub-status').textContent = 'Copied Trade Ticket: ' + ticket;
+      } catch (_) {
+        document.getElementById('hub-status').textContent = 'Trade Ticket: ' + ticket;
+      }
+    };
     document.getElementById('btn-reject').onclick = async () => {
       await fetch('/api/decision/reject', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: '{}' });
       document.getElementById('hub-status').textContent = 'Logged to Shadow Tracker (+1h/+6h/+24h)';
@@ -1117,18 +1232,19 @@
     async function runBacktestUI(useRealHistory) {
       const sym = lastState?.symbol || 'BTC/USDT';
       const eq = Number(document.getElementById('equity-input').value) || 10000;
+      const strategy = document.getElementById('bt-strategy')?.value || 'sniper_sweep';
       document.getElementById('bt-status').textContent = useRealHistory
-        ? `Running 6-month (4,300h) Bidirectional LONG+SHORT + 500x Monte Carlo for ${sym}...`
-        : `Running Quick Bidirectional Walk-Forward on ${sym}...`;
+        ? `Running 6-month (4,300h) ${strategy} + 500x Monte Carlo for ${sym}...`
+        : `Running Quick ${strategy} Walk-Forward on ${sym}...`;
       const r = await fetch('/api/backtest', {
         method: 'POST', headers: headersJson, credentials: 'same-origin',
-        body: JSON.stringify({ symbol: sym, equity_usd: eq, use_real_history: useRealHistory, total_bars: 4300, bidirectional: true }),
+        body: JSON.stringify({ symbol: sym, equity_usd: eq, use_real_history: useRealHistory, total_bars: 4300, bidirectional: true, strategy }),
       });
       const d = await r.json();
       const ls = d.long_stats || { trades: 0, win_rate_pct: 0, profit_factor: 0 };
       const ss = d.short_stats || { trades: 0, win_rate_pct: 0, profit_factor: 0 };
       document.getElementById('bt-status').textContent =
-        `${d.mode || 'BIDIRECTIONAL'} (${d.symbol} | ${d.data_source} | ${d.bars_tested} bars | ${d.fee_model}): ` +
+        `${d.strategy || strategy} · ${d.mode || 'BIDIRECTIONAL'} (${d.symbol} | ${d.data_source} | ${d.bars_tested} bars | ${d.fee_model}): ` +
         `${d.trades_simulated} trades (${d.oos_trades} OOS) | MC P95 DD=${d.monte_carlo_p95_dd_pct}%`;
       document.getElementById('bt-kpis').innerHTML = [
         ['Bars Tested', d.bars_tested],

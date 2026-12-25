@@ -34,11 +34,13 @@ class RiskEngine:
         sha_path: str | Path = "config/risk_limits.sha256",
         events_path: str | Path = "config/events_calendar.json",
         db_path: str | Path | None = None,
+        firestore_sync: object | None = None,
     ) -> None:
         self.limits_path = Path(limits_path)
         self.sha_path = Path(sha_path)
         self.events_path = Path(events_path)
         self.db_path = Path(db_path) if db_path else None
+        self.firestore_sync = firestore_sync
         self.limits = self._load_and_verify_limits()
         self._kill_switch: Literal["ACTIVE", "SOFT", "HARD"] = self._load_kill_switch()
 
@@ -71,6 +73,12 @@ class RiskEngine:
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
                 """,
                 (state, now),
+            )
+        if self.firestore_sync is not None and hasattr(self.firestore_sync, "upsert_doc"):
+            self.firestore_sync.upsert_doc(
+                "system_state",
+                "kill_switch",
+                {"key": "kill_switch", "value": state, "updated_at": now},
             )
 
     def _load_and_verify_limits(self) -> RiskLimits:

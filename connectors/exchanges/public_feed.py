@@ -153,9 +153,11 @@ class PublicMarketFeed:
                     cvd_delta += -qty if is_seller_taker else qty
                 cvd_delta = round(cvd_delta, 4)
 
-        # Real Perpetual Funding Rate & OI from Bybit Public V5
+        # Real Perpetual Funding Rate, 1h OI Delta & Retail Long/Short Ratio from Bybit Public V5
         funding_rate = 0.0
         oi_value = 0.0
+        oi_delta_pct = 0.0
+        retail_long_ratio = 0.5
         try:
             async with httpx.AsyncClient(
                 base_url=self.bybit_base, timeout=5.0, transport=self.transport
@@ -168,6 +170,34 @@ class PublicMarketFeed:
                     if items:
                         funding_rate = float(items[0].get("fundingRate") or 0.0)
                         oi_value = float(items[0].get("openInterestValue") or 0.0)
+
+                roi = await by_client.get(
+                    "/v5/market/open-interest",
+                    params={
+                        "category": "linear",
+                        "symbol": pair,
+                        "intervalTime": "1h",
+                        "limit": 2,
+                    },
+                )
+                if roi.status_code == 200:
+                    oi_rows = roi.json().get("result", {}).get("list", [])
+                    if len(oi_rows) >= 2:
+                        oi_now = float(oi_rows[0].get("openInterest") or 0.0)
+                        oi_prev = float(oi_rows[1].get("openInterest") or 0.0)
+                        if oi_prev > 0:
+                            oi_delta_pct = round((oi_now - oi_prev) / oi_prev, 5)
+
+                rls = await by_client.get(
+                    "/v5/market/account-ratio",
+                    params={"category": "linear", "symbol": pair, "period": "1h", "limit": 2},
+                )
+                if rls.status_code == 200:
+                    ls_rows = rls.json().get("result", {}).get("list", [])
+                    if ls_rows:
+                        retail_long_ratio = max(
+                            0.0, min(1.0, round(float(ls_rows[0].get("buyRatio") or 0.5), 4))
+                        )
         except Exception:
             pass
 
@@ -182,7 +212,8 @@ class PublicMarketFeed:
             ask=ask,
             spread_pct=round(spread_pct, 6),
             funding_rate=funding_rate,
-            oi_delta_pct=0.0,
+            oi_delta_pct=oi_delta_pct,
+            retail_long_ratio=retail_long_ratio,
             orderbook_imbalance=max(-1.0, min(1.0, imbalance)),
             cvd_delta=cvd_delta,
             bid_depth_usd=round(bid_depth_usd, 2),
@@ -201,6 +232,8 @@ class PublicMarketFeed:
                 "bid_pct": round((bid_depth_usd / tot_depth) * 100.0, 1) if tot_depth > 0 else 50.0,
             },
             "open_interest_usd": oi_value,
+            "oi_delta_pct": oi_delta_pct,
+            "retail_long_ratio": retail_long_ratio,
             "source": "live_binance_bybit_public",
         }
         self._cache[symbol] = (now, bundle)

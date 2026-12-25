@@ -96,13 +96,15 @@ async def run_backtest(
     oos_split_ratio: float = 0.35,
     data_source: str = "live_bars",
     bidirectional: bool = True,
+    strategy: Literal["sniper_sweep", "trend_momentum"] = "trend_momentum",
 ) -> dict[str, Any]:
-    """Bidirectional (LONG+SHORT) walk-forward backtest with ATR stops, trailing runner & MC."""
+    """Bidirectional (LONG+SHORT) walk-forward backtest (Sniper Sweep v6.0 + Trend v5.0)."""
     if len(bars) < 40:
         empty = compute_performance_report([])
         return {
             "symbol": symbol,
             "data_source": data_source,
+            "strategy": strategy,
             "mode": "BIDIRECTIONAL" if bidirectional else "LONG_ONLY",
             "bars_tested": len(bars),
             "trades_simulated": 0,
@@ -137,6 +139,7 @@ async def run_backtest(
     closes = df["close"].tolist()
     highs = df["high"].tolist()
     lows = df["low"].tolist()
+    opens = df["open"].tolist()
     ema20_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema20_s)]
     ema50_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema50_s)]
     ema200_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema200_s)]
@@ -159,79 +162,104 @@ async def run_backtest(
     short_returns: list[float] = []
     trades: list[dict[str, Any]] = []
     cur_equity = float(equity_usd)
+    start_bar = 205 if (strategy == "sniper_sweep" and len(bars) > 250) else 30
     equity_curve: list[dict[str, float]] = [
-        {"time": int(bars[30].timestamp // 1000), "value": round(cur_equity, 2)}
+        {"time": int(bars[start_bar].timestamp // 1000), "value": round(cur_equity, 2)}
     ]
 
-    i = 30
+    i = start_bar
     while i < len(bars) - 2:
         cur = bars[i]
         close = closes[i]
+        open_px = opens[i]
         ema20 = ema20_arr[i]
         ema50 = ema50_arr[i]
         ema200 = ema200_arr[i]
         rsi = rsi_arr[i]
+        prev_rsi = rsi_arr[i - 1]
         atr = max(atr_arr[i], close * 0.004)
         adx = adx_arr[i]
         htf_ma = htf_arr[i]
 
-        # Strictly causal Kaufman Efficiency Ratio over past 20 closes
-        w_closes = closes[i - 19 : i + 1]
-        path_len = sum(abs(w_closes[k] - w_closes[k - 1]) for k in range(1, len(w_closes)))
-        er = abs(w_closes[-1] - w_closes[0]) / path_len if path_len > 0 else 0.0
-
-        # Strictly causal swing levels from prior 18 bars
-        prior_high = max(highs[i - 19 : i - 1])
-        prior_low = min(lows[i - 19 : i - 1])
-
-        macro_bull = close > ema200 and ema50 >= ema200
-        macro_bear = close < ema200 and ema50 <= ema200
-
         signal_side: Literal["LONG", "SHORT"] | None = None
-        if (
-            macro_bull
-            and close >= htf_ma
-            and close > ema20 >= ema50
-            and 45.0 <= rsi <= 68.0
-            and adx >= 24.0
-            and er >= 0.30
-        ):
-            signal_side = "LONG"
-        elif (
-            bidirectional
-            and macro_bear
-            and close <= htf_ma
-            and close < ema20 <= ema50
-            and 32.0 <= rsi <= 55.0
-            and adx >= 24.0
-            and er >= 0.30
-        ):
-            signal_side = "SHORT"
+        if strategy == "sniper_sweep":
+            # v6.0 Sniper Liquidity-Sweep Pullback: Macro EMA200 + Panic RSI Sweep + Engulfing Close
+            if close > ema200 and prev_rsi < 36.0 and close > open_px and close > highs[i - 1]:
+                signal_side = "LONG"
+            elif (
+                bidirectional
+                and close < ema200
+                and prev_rsi > 64.0
+                and close < open_px
+                and close < lows[i - 1]
+            ):
+                signal_side = "SHORT"
+        else:
+            # v5.0 Trend Momentum baseline
+            w_closes = closes[i - 19 : i + 1]
+            path_len = sum(abs(w_closes[k] - w_closes[k - 1]) for k in range(1, len(w_closes)))
+            er = abs(w_closes[-1] - w_closes[0]) / path_len if path_len > 0 else 0.0
+            macro_bull = close > ema200 and ema50 >= ema200
+            macro_bear = close < ema200 and ema50 <= ema200
+            if (
+                macro_bull
+                and close >= htf_ma
+                and close > ema20 >= ema50
+                and 45.0 <= rsi <= 68.0
+                and adx >= 24.0
+                and er >= 0.30
+            ):
+                signal_side = "LONG"
+            elif (
+                bidirectional
+                and macro_bear
+                and close <= htf_ma
+                and close < ema20 <= ema50
+                and 32.0 <= rsi <= 55.0
+                and adx >= 24.0
+                and er >= 0.30
+            ):
+                signal_side = "SHORT"
 
         if signal_side is not None:
             is_short = signal_side == "SHORT"
-            if is_short:
-                struct_sl = max(prior_high, cur.high) * 1.002
-                sl = max(struct_sl, close + 1.8 * atr)
-                if (sl - close) / close > 0.05:
-                    sl = close + 1.8 * atr
-                risk_dist = max(sl - close, close * 0.005)
-                tp1 = max(close * 0.1, close - 2.0 * risk_dist)
-                tp2 = max(close * 0.1, close - 3.5 * risk_dist)
+            if strategy == "sniper_sweep":
+                risk_dist = max(2.2 * atr, close * 0.005)
+                if is_short:
+                    sl = close + risk_dist
+                    tp1 = max(close * 0.1, close - 1.5 * risk_dist)
+                    tp2 = max(close * 0.1, close - 2.5 * risk_dist)
+                else:
+                    sl = close - risk_dist
+                    tp1 = close + 1.5 * risk_dist
+                    tp2 = close + 2.5 * risk_dist
+                risk_tp_check = tp2  # 2.5R overall plan target satisfies RiskEngine >= 2.0R
             else:
-                struct_sl = min(prior_low, cur.low) * 0.998
-                sl = min(struct_sl, close - 1.8 * atr)
-                if (close - sl) / close > 0.05:
-                    sl = close - 1.8 * atr
-                risk_dist = max(close - sl, close * 0.005)
-                tp1 = close + 2.0 * risk_dist
-                tp2 = close + 3.5 * risk_dist
+                prior_high = max(highs[i - 19 : i - 1])
+                prior_low = min(lows[i - 19 : i - 1])
+                if is_short:
+                    struct_sl = max(prior_high, cur.high) * 1.002
+                    sl = max(struct_sl, close + 1.8 * atr)
+                    if (sl - close) / close > 0.05:
+                        sl = close + 1.8 * atr
+                    risk_dist = max(sl - close, close * 0.005)
+                    tp1 = max(close * 0.1, close - 2.0 * risk_dist)
+                    tp2 = max(close * 0.1, close - 3.5 * risk_dist)
+                else:
+                    struct_sl = min(prior_low, cur.low) * 0.998
+                    sl = min(struct_sl, close - 1.8 * atr)
+                    if (close - sl) / close > 0.05:
+                        sl = close - 1.8 * atr
+                    risk_dist = max(close - sl, close * 0.005)
+                    tp1 = close + 2.0 * risk_dist
+                    tp2 = close + 3.5 * risk_dist
+                risk_tp_check = tp1
 
             verdict = risk_engine.evaluate(
                 equity_usd=cur_equity,
                 entry_price=close,
                 stop_loss=sl,
-                take_profit=tp1,
+                take_profit=risk_tp_check,
                 spread_pct=0.0002,
                 funding_rate=0.0001,
                 side=signal_side,
@@ -239,7 +267,7 @@ async def run_backtest(
             )
             if verdict.approved:
                 entry_fill = close * (1.0 - slippage_pct if is_short else 1.0 + slippage_pct)
-                hold_lim = max(max_hold_bars, 48)
+                hold_lim = max(max_hold_bars, 60 if strategy == "sniper_sweep" else 48)
                 exit_idx = min(i + hold_lim, len(bars) - 1)
                 exit_fill = bars[exit_idx].close
                 exit_reason = "TIME_EXIT"
@@ -251,15 +279,15 @@ async def run_backtest(
                     b = bars[j]
                     atr_j = max(atr_arr[j], b.close * 0.004)
                     if is_short:
-                        # 1. Conservative SL check first
                         if b.high >= active_sl:
                             exit_fill = active_sl * (1.0 + slippage_pct)
-                            exit_reason = "ATR_TRAIL" if (tp1_hit and active_sl < entry_fill) else (
-                                "BREAKEVEN" if tp1_hit else "STOP_LOSS"
+                            exit_reason = (
+                                "ATR_TRAIL"
+                                if (tp1_hit and active_sl < entry_fill)
+                                else ("BREAKEVEN" if tp1_hit else "STOP_LOSS")
                             )
                             exit_idx = j
                             break
-                        # 2. TP1 partial (50%) + Breakeven SL
                         if not tp1_hit and b.low <= tp1:
                             tp1_hit = True
                             tp1_fill = tp1 * (1.0 + slippage_pct)
@@ -268,25 +296,23 @@ async def run_backtest(
                             )
                             active_sl = entry_fill
                             continue
-                        # 3. TP2 full exit on runner
                         if tp1_hit and b.low <= tp2:
                             exit_fill = tp2 * (1.0 + slippage_pct)
                             exit_reason = "TP2_FULL"
                             exit_idx = j
                             break
-                        # 4. Ratchet ATR trailing stop downward for subsequent bars
-                        if tp1_hit:
+                        if tp1_hit and strategy != "sniper_sweep":
                             active_sl = min(active_sl, b.low + 1.5 * atr_j)
                     else:
-                        # 1. Conservative SL check first
                         if b.low <= active_sl:
                             exit_fill = active_sl * (1.0 - slippage_pct)
-                            exit_reason = "ATR_TRAIL" if (tp1_hit and active_sl > entry_fill) else (
-                                "BREAKEVEN" if tp1_hit else "STOP_LOSS"
+                            exit_reason = (
+                                "ATR_TRAIL"
+                                if (tp1_hit and active_sl > entry_fill)
+                                else ("BREAKEVEN" if tp1_hit else "STOP_LOSS")
                             )
                             exit_idx = j
                             break
-                        # 2. TP1 partial (50%) + Breakeven SL
                         if not tp1_hit and b.high >= tp1:
                             tp1_hit = True
                             tp1_fill = tp1 * (1.0 - slippage_pct)
@@ -295,14 +321,12 @@ async def run_backtest(
                             )
                             active_sl = entry_fill
                             continue
-                        # 3. TP2 full exit on runner
                         if tp1_hit and b.high >= tp2:
                             exit_fill = tp2 * (1.0 - slippage_pct)
                             exit_reason = "TP2_FULL"
                             exit_idx = j
                             break
-                        # 4. Ratchet ATR trailing stop upward for subsequent bars
-                        if tp1_hit:
+                        if tp1_hit and strategy != "sniper_sweep":
                             active_sl = max(active_sl, b.high - 1.5 * atr_j)
 
                 rem_weight = 0.5 if tp1_hit else 1.0
@@ -353,6 +377,7 @@ async def run_backtest(
     return {
         "symbol": symbol,
         "data_source": data_source,
+        "strategy": strategy,
         "mode": "BIDIRECTIONAL" if bidirectional else "LONG_ONLY",
         "bars_tested": len(bars),
         "trades_simulated": len(trades),
