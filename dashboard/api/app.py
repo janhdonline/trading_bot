@@ -80,13 +80,17 @@ class WeightRequest(BaseModel):
 
 
 class LLMConfigRequest(BaseModel):
-    provider: str = "openrouter"
-    base_url: str = "https://openrouter.ai/api/v1"
+    provider: str = "google_gemini"
+    base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     api_key: str = ""
-    tier1_model: str = "openai/gpt-4o-mini"
-    bull_model: str = "openai/gpt-4o-mini"
-    bear_model: str = "deepseek/deepseek-chat"
-    judge_model: str = "openai/gpt-4o-mini"
+    tier1_model: str = "gemini-4-hydrogen"
+    bull_model: str = "gemini-4-hydrogen"
+    bear_model: str = "gemini-helium"
+    judge_model: str = "gemini-4-hydrogen"
+
+
+class GeminiNoteRequest(BaseModel):
+    verdict_note: str = Field(min_length=2, max_length=1000)
 
 
 class IntegrationsConfigRequest(BaseModel):
@@ -160,6 +164,7 @@ def create_app(
         "equity_usd": 10000.0,
         "risk_pct": 0.0075,
         "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
+        "latest_fact": None,
         "latest_regime": "RANGE",
         "plugin_telemetry": {},
         "plugin_details": [],
@@ -341,11 +346,12 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "7.0.0",
+            "version": "7.1.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
             "cloud_memory_enabled": firestore_sync.enabled,
+            "ai_mode": "GEMINI_API" if llm_client.status == "ACTIVE" else "ZERO_API_QUANT_PRO",
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -470,7 +476,7 @@ def create_app(
             exec_headline = f"STAY IN CASH — 0 S+ ULTRA Setups Active{top_hint}"
 
         return {
-            "version": "7.0.0",
+            "version": "7.1.0",
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": sync_worker.get_24h_change_pct(sym),
@@ -481,6 +487,7 @@ def create_app(
             "exchange_basis_pct": sync_worker.basis_pct_by_symbol.get(sym, 0.0),
             "pair_edge_tier": "CAUTION" if sym == "XRP/USDT" else "TIER_1",
             "cloud_memory_enabled": firestore_sync.enabled,
+            "ai_mode": "GEMINI_API" if llm_client.status == "ACTIVE" else "ZERO_API_QUANT_PRO",
             "executive_summary": {
                 "stance": exec_stance,
                 "headline": exec_headline,
@@ -645,6 +652,7 @@ def create_app(
 
         state["symbol"] = sym
         state["latest_regime"] = fact.regime
+        state["latest_fact"] = fact
         state["latest_dossier"] = dossier
         state["latest_confluence"] = {
             "score": fact.confluence_score,
@@ -686,6 +694,44 @@ def create_app(
             "confluence": state["latest_confluence"],
             "plugin_details": details,
         }
+
+    @app.get("/api/dossier-prompt")
+    async def get_dossier_prompt(
+        symbol: str | None = None,
+        _user: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
+        fact = state.get("latest_fact")
+        dossier: TradeDossier = state["latest_dossier"]
+        if fact is None or fact.symbol != sym or dossier.symbol != sym:
+            snap = sync_worker.build_snapshot(sym)
+            fact = await fact_builder.build(
+                snap, _active_plugins(), raw_headlines=[n["title"] for n in sync_worker.news]
+            )
+            dossier = await council.evaluate(fact, equity_usd=state["equity_usd"])
+            state["latest_fact"] = fact
+            state["latest_dossier"] = dossier
+        prompt_text = AICouncil.compile_google_ai_pro_prompt(fact, dossier)
+        return {
+            "ok": True,
+            "symbol": sym,
+            "setup_grade": dossier.setup_grade,
+            "prompt_text": prompt_text,
+            "gemini_app_url": "https://gemini.google.com/app",
+            "ai_studio_url": "https://aistudio.google.com/prompts/new_chat",
+        }
+
+    @app.post("/api/dossier/gemini-note")
+    async def save_gemini_note(
+        req: GeminiNoteRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        dossier: TradeDossier = state["latest_dossier"]
+        clean_note = req.verdict_note.strip()
+        dossier.summary = f"{dossier.summary} | [Gemini Pro] {clean_note}"
+        rec_id = kb.record_decision(dossier, state["latest_regime"], status="GEMINI_REVIEWED")
+        return {"ok": True, "record_id": rec_id, "symbol": dossier.symbol, "note": clean_note}
 
     @app.post("/api/positions/open")
     async def open_position(

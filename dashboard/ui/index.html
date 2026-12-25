@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>ApexQuantLab v7.0 — S+ ULTRA Precision Terminal</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v7.0 S+ ULTRA Precision Decision Terminal (Paper/Demo Mode)" />
+  <title>ApexQuantLab v7.1 — S+ ULTRA · Google AI Pro Ready</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v7.1 S+ ULTRA Precision Terminal · Zero-API Quant Debate + Google AI Pro Bridge (Paper/Demo Mode)" />
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -295,14 +295,35 @@
     button.btn.sm { padding: 6px 11px; min-height: 36px; font-size: 11.5px; }
     @media (max-width: 640px) { button.btn.sm { min-height: 44px; } }
 
-    input, select {
+    input, select, textarea {
       width: 100%; padding: 9px 10px; min-height: 40px; border-radius: 7px;
       border: 1px solid var(--border-strong); background: var(--surface);
       color: var(--text); font-size: 13px; font-family: inherit;
     }
+    textarea { min-height: 64px; resize: vertical; line-height: 1.4; }
     input[type="range"] { padding: 0; min-height: 28px; border: none; accent-color: var(--blue); background: transparent; }
     label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
     .status-msg { font-size: 12px; color: #93c5fd; margin-top: 8px; min-height: 18px; overflow-wrap: anywhere; }
+    .gemini-bridge {
+      background: rgba(245, 158, 11, 0.09); border: 1px solid rgba(245, 158, 11, 0.38); border-left: 3px solid var(--gold);
+      border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; line-height: 1.45;
+      max-width: 100%; overflow-wrap: anywhere;
+    }
+    .gemini-bridge-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .gemini-bridge-links a {
+      display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; min-height: 36px;
+      border-radius: 7px; background: var(--surface-2); border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a; font-size: 11.5px; font-weight: 600; text-decoration: none;
+    }
+    .gemini-bridge-links a:hover { background: rgba(245, 158, 11, 0.16); text-decoration: none; }
+    .pro-callout {
+      background: rgba(59, 130, 246, 0.09); border: 1px solid rgba(59, 130, 246, 0.35); border-left: 3px solid var(--blue);
+      border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; color: var(--text-2); line-height: 1.45;
+    }
+    .council-block { display: flex; flex-direction: column; gap: 8px; }
+    .council-side { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
+    .council-side ul { margin-top: 4px; gap: 4px; }
+    .gemini-note-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 
     /* Clean Collapsible Deep-Dive Accordions */
     details.acc {
@@ -352,7 +373,7 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         </span>
         <h1>ApexQuantLab</h1>
-        <span class="tag gold">v7.0 S+</span>
+        <span class="tag gold">v7.1 S+</span>
         <span class="tag green">DEMO</span>
       </div>
       <div class="hero-ticker">
@@ -371,7 +392,7 @@
         <div class="heat-track"><div id="heat-fill" class="heat-fill" style="width:0%"></div></div>
       </div>
       <span id="kill-tag" class="tag green">KS: ACTIVE</span>
-      <span id="ai-tag" class="tag">AI: SAFE_HOLD</span>
+      <span id="ai-tag" class="tag blue">AI: QUANT+PRO</span>
       <span id="ws-tag" class="tag">WS: REST</span>
       <span class="sse-dot"><span id="sse-dot" class="dot"></span><span id="sse-label">SSE</span></span>
     </div>
@@ -503,7 +524,7 @@
           <div class="panel-hdr">
             <span class="panel-title">
               <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--gold);"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
-              <span>v7.0 Apex S+ Dossier</span>
+              <span>v7.1 Apex S+ Dossier</span>
             </span>
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span id="grade-badge" class="tag">NO_TRADE</span>
@@ -576,6 +597,10 @@
               <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
               <span>Deep Analyze (8-Pt)</span>
             </button>
+            <button class="btn gold" id="btn-ask-gemini" type="button">
+              <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 9.5 9.5 3 12l6.5 2.5L12 21l2.5-6.5L21 12l-6.5-2.5L12 3z"/></svg>
+              <span>Ask Gemini Pro</span>
+            </button>
             <button class="btn green" id="btn-open-pos" type="button">Open Demo LONG</button>
             <button class="btn ghost" id="btn-copy-ticket" type="button">
               <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -583,7 +608,21 @@
             </button>
             <button class="btn ghost" id="btn-reject" type="button">Shadow Reject</button>
           </div>
-          <div class="status-msg" id="hub-status" style="margin-top:4px;margin-bottom:10px;"></div>
+          <div class="status-msg" id="hub-status" style="margin-top:4px;margin-bottom:8px;"></div>
+
+          <div class="gemini-bridge" id="gemini-bridge-box" style="display:none;">
+            <div><strong>Google AI Pro Bridge Ready ($0 API):</strong> <span id="gemini-bridge-msg">Structured 8-Point Shield prompt copied. Paste directly into Gemini 4 Neon for your Chief Risk Judge second opinion.</span></div>
+            <div class="gemini-bridge-links">
+              <a id="lnk-gemini-app" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">
+                <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                <span>Open Gemini Pro (gemini.google.com)</span>
+              </a>
+              <a id="lnk-ai-studio" href="https://aistudio.google.com/prompts/new_chat" target="_blank" rel="noopener noreferrer">
+                <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                <span>Open AI Studio (aistudio.google.com)</span>
+              </a>
+            </div>
+          </div>
 
           <!-- Collapsible Deep-Dive Accordions (Clean on Mobile, Rich on Desktop) -->
           <details class="acc" open>
@@ -608,10 +647,20 @@
 
           <details class="acc" id="council-box" style="display:none;">
             <summary>
-              <span>AI Council Bull vs. Bear Debate</span>
+              <span>Quant Bull vs. Bear Debate &amp; Gemini Pro Review</span>
               <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
-            <div class="acc-body" id="council-content"></div>
+            <div class="acc-body">
+              <div id="council-content" class="council-block"></div>
+              <div class="gemini-note-form">
+                <label for="gemini-note-input">Save Gemini Pro Second Opinion (Logs to Firestore Journal)</label>
+                <textarea id="gemini-note-input" rows="2" placeholder="Optional: paste Gemini 4 Neon's verdict (e.g. CONFIRM / WAIT + key invalidation) to log into Firestore Journal..."></textarea>
+                <div class="btn-row" style="margin-top:6px;">
+                  <button class="btn sm" id="btn-save-gemini-note" type="button">Save Gemini Verdict</button>
+                  <span id="gemini-note-status" class="status-msg" style="margin-top:0;"></span>
+                </div>
+              </div>
+            </div>
           </details>
 
           <details class="acc">
@@ -659,9 +708,13 @@
     <section id="tab-settings" class="tab">
       <div class="grid-cards">
         <div class="panel">
-          <div class="panel-hdr"><span class="panel-title">AI Providers (Fernet Encrypted · Zero-Code Hot-Reload)</span></div>
+          <div class="panel-hdr"><span class="panel-title">AI Providers (Zero-API Default · Optional Google AI Studio Free / AI Pro Credits)</span></div>
+          <div class="pro-callout">
+            <strong>Zero-API Mode Active ($0):</strong> Built-in Quant Bull/Bear Debate + 1-Tap <strong>Ask Gemini Pro</strong> work with zero paid API keys. Optional: paste a free API key from your same Google account at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> (Free Tier or your Google AI Pro $10/mo credits) for automated in-app Gemini runs.
+          </div>
           <label for="llm-provider">Provider Preset</label>
           <select id="llm-provider">
+            <option value="google_gemini" selected>Google Gemini (AI Studio Free / AI Pro Credits)</option>
             <option value="openrouter">OpenRouter</option>
             <option value="openai">OpenAI</option>
             <option value="deepseek">DeepSeek</option>
@@ -669,14 +722,14 @@
             <option value="custom">Custom</option>
           </select>
           <label for="llm-base-url" style="margin-top:8px;">Base URL</label>
-          <input id="llm-base-url" value="https://openrouter.ai/api/v1" />
-          <label for="llm-api-key" style="margin-top:8px;">API Key (Masked on GET: <span id="llm-key-masked" class="mono">none</span>)</label>
-          <input id="llm-api-key" type="password" placeholder="sk-..." />
+          <input id="llm-base-url" value="https://generativelanguage.googleapis.com/v1beta/openai" />
+          <label for="llm-api-key" style="margin-top:8px;">Optional API Key (Masked on GET: <span id="llm-key-masked" class="mono">none</span>)</label>
+          <input id="llm-api-key" type="password" placeholder="Optional: AIza... from aistudio.google.com" />
           <div class="two-col" style="margin-top:8px;">
-            <div><label for="llm-tier1">Tier-1 Scanner Model</label><input id="llm-tier1" value="openai/gpt-4o-mini" /></div>
-            <div><label for="llm-bull">Tier-2 Bull Model</label><input id="llm-bull" value="openai/gpt-4o-mini" /></div>
-            <div><label for="llm-bear">Tier-2 Bear Model</label><input id="llm-bear" value="deepseek/deepseek-chat" /></div>
-            <div><label for="llm-judge">Chief Risk Judge Model</label><input id="llm-judge" value="openai/gpt-4o-mini" /></div>
+            <div><label for="llm-tier1">Tier-1 Scanner Model</label><input id="llm-tier1" value="gemini-4-hydrogen" /></div>
+            <div><label for="llm-bull">Tier-2 Bull Model</label><input id="llm-bull" value="gemini-4-hydrogen" /></div>
+            <div><label for="llm-bear">Tier-2 Bear Model</label><input id="llm-bear" value="gemini-helium" /></div>
+            <div><label for="llm-judge">Chief Risk Judge Model</label><input id="llm-judge" value="gemini-4-hydrogen" /></div>
           </div>
           <div class="btn-row" style="margin-top:12px;">
             <button class="btn" id="btn-save-llm" type="button">Save &amp; Hot-Reload</button>
@@ -787,15 +840,30 @@
     });
 
     const PRESETS = {
+      google_gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
       openrouter: 'https://openrouter.ai/api/v1',
       openai: 'https://api.openai.com/v1',
       deepseek: 'https://api.deepseek.com/v1',
       groq: 'https://api.groq.com/openai/v1',
       custom: '',
     };
+    const MODEL_PRESETS = {
+      google_gemini: ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-helium', 'gemini-4-hydrogen'],
+      openrouter: ['openai/gpt-4o-mini', 'openai/gpt-4o-mini', 'deepseek/deepseek-chat', 'openai/gpt-4o-mini'],
+      openai: ['gpt-4o-mini', 'gpt-4o-mini', 'gpt-4o-mini', 'gpt-4o-mini'],
+      deepseek: ['deepseek-chat', 'deepseek-chat', 'deepseek-chat', 'deepseek-chat'],
+      groq: ['llama-3.3-70b-versatile', 'llama-3.3-70b-versatile', 'llama-3.3-70b-versatile', 'llama-3.3-70b-versatile'],
+    };
     document.getElementById('llm-provider').addEventListener('change', (e) => {
       const url = PRESETS[e.target.value];
       if (url !== undefined) document.getElementById('llm-base-url').value = url;
+      const m = MODEL_PRESETS[e.target.value];
+      if (m) {
+        document.getElementById('llm-tier1').value = m[0];
+        document.getElementById('llm-bull').value = m[1];
+        document.getElementById('llm-bear').value = m[2];
+        document.getElementById('llm-judge').value = m[3];
+      }
     });
 
     function esc(s) {
@@ -1013,7 +1081,10 @@
       const ksTag = document.getElementById('kill-tag');
       ksTag.textContent = 'KS: ' + st.kill_switch;
       ksTag.className = 'tag ' + (st.kill_switch === 'ACTIVE' ? 'green' : 'red');
-      document.getElementById('ai-tag').textContent = 'AI: ' + (st.ai_status === 'ACTIVE' ? 'ACTIVE' : 'SAFE_HOLD');
+      const aiTag = document.getElementById('ai-tag');
+      const isGeminiLive = st.ai_mode === 'GEMINI_API' || st.ai_status === 'ACTIVE';
+      aiTag.textContent = isGeminiLive ? 'AI: GEMINI LIVE' : 'AI: QUANT+PRO';
+      aiTag.className = 'tag ' + (isGeminiLive ? 'green' : 'blue');
       const wsTag = document.getElementById('ws-tag');
       wsTag.textContent = st.ws_connected ? 'WS: LIVE' : 'WS: REST';
       wsTag.className = 'tag ' + (st.ws_connected ? 'green' : '');
@@ -1177,13 +1248,17 @@
           }).join('')
         : '<div style="font-size:12px;color:var(--muted);">Tap Deep Analyze (8-Pt) to inspect live TA, Orderflow, Derivatives, Structure, Macro, and Regime scores.</div>';
 
-      // Council Debate
+      // Council Debate (Zero-API Deterministic Quant Debate or Live Gemini API)
       const cBox = document.getElementById('council-box');
       if (d.bull_case && d.bear_case) {
         cBox.style.display = 'block';
+        const bullPts = (d.bull_case.arguments || []).map(a => `<li>${SVG_OK}<span>${esc(a)}</span></li>`).join('');
+        const bearPts = (d.bear_case.arguments || []).map(a => `<li>${SVG_NO}<span>${esc(a)}</span></li>`).join('');
+        const inv = d.bear_case.change_of_mind_condition || d.bull_case.change_of_mind_condition || '';
         document.getElementById('council-content').innerHTML =
-          `<div><strong class="pos">BULL:</strong> ${d.bull_case.arguments.map(esc).join(' · ')}</div>` +
-          `<div style="margin-top:6px;"><strong class="neg">BEAR:</strong> ${d.bear_case.arguments.map(esc).join(' · ')}</div>`;
+          `<div class="council-side"><strong class="pos">BULL CASE (${esc(d.bull_case.stance || 'BULL')})</strong><ul>${bullPts}</ul></div>` +
+          `<div class="council-side"><strong class="neg">BEAR CASE (${esc(d.bear_case.stance || 'BEAR')})</strong><ul>${bearPts}</ul></div>` +
+          (inv ? `<div style="font-size:11.5px;color:var(--muted);padding:2px 2px;"><strong class="gold-txt">Invalidation / Change of Mind:</strong> ${esc(inv)}</div>` : '');
       } else {
         cBox.style.display = 'none';
       }
@@ -1247,12 +1322,12 @@
       // Tab 4: Settings hydration
       if (!settingsHydrated && st.llm_settings && st.integrations) {
         settingsHydrated = true;
-        document.getElementById('llm-provider').value = st.llm_settings.provider || 'openrouter';
-        document.getElementById('llm-base-url').value = st.llm_settings.base_url || 'https://openrouter.ai/api/v1';
-        document.getElementById('llm-tier1').value = st.llm_settings.tier1_model || 'openai/gpt-4o-mini';
-        document.getElementById('llm-bull').value = st.llm_settings.bull_model || 'openai/gpt-4o-mini';
-        document.getElementById('llm-bear').value = st.llm_settings.bear_model || 'deepseek/deepseek-chat';
-        document.getElementById('llm-judge').value = st.llm_settings.judge_model || 'openai/gpt-4o-mini';
+        document.getElementById('llm-provider').value = st.llm_settings.provider || 'google_gemini';
+        document.getElementById('llm-base-url').value = st.llm_settings.base_url || 'https://generativelanguage.googleapis.com/v1beta/openai';
+        document.getElementById('llm-tier1').value = st.llm_settings.tier1_model || 'gemini-4-hydrogen';
+        document.getElementById('llm-bull').value = st.llm_settings.bull_model || 'gemini-4-hydrogen';
+        document.getElementById('llm-bear').value = st.llm_settings.bear_model || 'gemini-helium';
+        document.getElementById('llm-judge').value = st.llm_settings.judge_model || 'gemini-4-hydrogen';
         document.getElementById('llm-key-masked').textContent = st.llm_settings.api_key || 'none';
         document.getElementById('exchange-provider').value = st.integrations.exchange_provider || 'bybit_demo';
         document.getElementById('ex-key-masked').textContent = st.integrations.bybit_api_key || 'none';
@@ -1327,6 +1402,59 @@
         `Analyzed ${sym}: ${data.confluence.score}/100 (${data.confluence.setup_grade || 'NO_TRADE'}) -> ${data.dossier.verdict}`;
       await refreshState();
     };
+    document.getElementById('btn-ask-gemini').onclick = async () => {
+      const sym = lastState?.symbol || 'BTC/USDT';
+      const r = await fetch('/api/dossier-prompt?symbol=' + encodeURIComponent(sym), { credentials: 'same-origin' });
+      const d = await r.json();
+      if (!r.ok) {
+        document.getElementById('hub-status').textContent = d.detail || 'Could not build Gemini Pro prompt';
+        return;
+      }
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(d.prompt_text || '');
+          copied = true;
+        }
+      } catch (_) {}
+      const box = document.getElementById('gemini-bridge-box');
+      if (box) box.style.display = 'block';
+      const gLink = document.getElementById('lnk-gemini-app');
+      const sLink = document.getElementById('lnk-ai-studio');
+      if (gLink && d.gemini_app_url) gLink.href = d.gemini_app_url;
+      if (sLink && d.ai_studio_url) sLink.href = d.ai_studio_url;
+      const msgEl = document.getElementById('gemini-bridge-msg');
+      if (msgEl) {
+        msgEl.textContent = copied
+          ? `${d.symbol} (${d.setup_grade}) 8-Point Shield prompt copied to clipboard! Open Gemini Pro below & paste.`
+          : `${d.symbol} (${d.setup_grade}) 8-Point Shield prompt ready. Open Gemini Pro below to run your review.`;
+      }
+      document.getElementById('hub-status').textContent = copied
+        ? `Copied ${d.symbol} Gemini Pro prompt (${(d.prompt_text || '').length} chars) — tap Open Gemini Pro below.`
+        : `Generated ${d.symbol} Gemini Pro prompt — tap Open Gemini Pro below.`;
+    };
+    document.getElementById('btn-save-gemini-note').onclick = async () => {
+      const inp = document.getElementById('gemini-note-input');
+      const stEl = document.getElementById('gemini-note-status');
+      const note = (inp.value || '').trim();
+      if (note.length < 2) {
+        stEl.textContent = 'Enter Gemini verdict note first (min 2 chars).';
+        return;
+      }
+      const r = await fetch('/api/dossier/gemini-note', {
+        method: 'POST', headers: headersJson, credentials: 'same-origin',
+        body: JSON.stringify({ verdict_note: note }),
+      });
+      const d = await r.json();
+      if (r.ok) {
+        inp.value = '';
+        stEl.textContent = `Saved to Journal (${d.symbol || 'active'} · GEMINI_REVIEWED).`;
+        document.getElementById('hub-status').textContent = `Gemini Pro verdict logged to Firestore Journal.`;
+        await refreshState();
+      } else {
+        stEl.textContent = d.detail || 'Could not save Gemini note';
+      }
+    };
     document.getElementById('btn-open-pos').onclick = async () => {
       const sym = lastState?.symbol || 'BTC/USDT';
       const eq = Number(document.getElementById('equity-input').value) || 10000;
@@ -1359,7 +1487,7 @@
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const riskUsd = eq * rPct;
       const sizeUsd = dist > 0 ? (riskUsd / dist) * entry : 0;
-      const ticket = `[ApexQuantLab v7.0] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
+      const ticket = `[ApexQuantLab v7.1] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ticket);
         document.getElementById('hub-status').textContent = 'Copied Trade Ticket: ' + ticket;

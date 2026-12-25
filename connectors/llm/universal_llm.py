@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from core.interfaces import BaseLLM
 
 PROVIDER_PRESETS: dict[str, str] = {
+    "google_gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "openrouter": "https://openrouter.ai/api/v1",
     "openai": "https://api.openai.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
@@ -23,13 +24,13 @@ PROVIDER_PRESETS: dict[str, str] = {
 
 
 class LLMSettings(BaseModel):
-    provider: str = "openrouter"
-    base_url: str = "https://openrouter.ai/api/v1"
+    provider: str = "google_gemini"
+    base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     api_key: str = ""
-    tier1_model: str = "openai/gpt-4o-mini"
-    bull_model: str = "openai/gpt-4o-mini"
-    bear_model: str = "deepseek/deepseek-chat"
-    judge_model: str = "openai/gpt-4o-mini"
+    tier1_model: str = "gemini-4-hydrogen"
+    bull_model: str = "gemini-4-hydrogen"
+    bear_model: str = "gemini-helium"
+    judge_model: str = "gemini-4-hydrogen"
     extra_headers: dict[str, str] = Field(default_factory=dict)
 
 
@@ -70,6 +71,10 @@ class UniversalLLMClient(BaseLLM):
 
     def _load_settings(self) -> LLMSettings:
         if not self.config_path.exists():
+            env_gemini = os.environ.get("GEMINI_API_KEY", "").strip()
+            if env_gemini:
+                self.status = "ACTIVE"
+                return LLMSettings(api_key=env_gemini)
             self.status = "UNCONFIGURED_SAFE_HOLD"
             return LLMSettings()
         try:
