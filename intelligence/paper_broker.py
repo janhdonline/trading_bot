@@ -92,6 +92,7 @@ class PaperBroker:
                             pos_id,
                         ),
                     )
+                self.kb.sync_position_to_cloud(pos_id)
                 events.append(
                     {
                         "event": "TP1_PARTIAL_BREAKEVEN",
@@ -117,6 +118,7 @@ class PaperBroker:
                             (trail_sl, pos_id),
                         )
                     sl = trail_sl
+                    self.kb.sync_position_to_cloud(pos_id)
                     events.append(
                         {
                             "event": "ATR_TRAIL_UPDATE",
@@ -152,6 +154,7 @@ class PaperBroker:
                         """,
                         (tp2, total_pnl, now_iso, pos_id),
                     )
+                self.kb.sync_position_to_cloud(pos_id)
                 pnl_pct = (
                     round(((tp2 - entry) / entry) * 100.0 * direction, 2) if entry > 0 else 0.0
                 )

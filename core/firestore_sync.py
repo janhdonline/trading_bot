@@ -149,7 +149,7 @@ class FirestoreSync:
 
     def restore_into_sqlite(self, db_path: str | Path) -> dict[str, int]:
         """Hydrate local SQLite from Firestore on cold start. Safe no-op if disabled/offline."""
-        counts = {"system_state": 0, "demo_positions": 0, "trade_journal": 0}
+        counts = {"system_state": 0, "demo_positions": 0, "trade_journal": 0, "price_alerts": 0}
         if not self.enabled:
             return counts
         init_db(db_path)
@@ -157,6 +157,7 @@ class FirestoreSync:
         state_docs = self.list_docs("system_state")
         pos_docs = self.list_docs("demo_positions")
         journal_docs = self.list_docs("trade_journal")
+        alert_docs = self.list_docs("price_alerts")
 
         with db_session(db_path) as conn:
             for d in state_docs:
@@ -243,5 +244,28 @@ class FirestoreSync:
                     ),
                 )
                 counts["trade_journal"] += 1
+
+            for d in alert_docs:
+                if not d.get("id") or not d.get("symbol"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO price_alerts (
+                        id, symbol, condition, target_price, note, status,
+                        created_at, triggered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(d["id"]),
+                        str(d["symbol"]),
+                        str(d.get("condition") or "ABOVE"),
+                        float(d.get("target_price") or 0.0),
+                        str(d.get("note") or ""),
+                        str(d.get("status") or "ACTIVE"),
+                        str(d.get("created_at") or ""),
+                        str(d["triggered_at"]) if d.get("triggered_at") is not None else None,
+                    ),
+                )
+                counts["price_alerts"] += 1
 
         return counts

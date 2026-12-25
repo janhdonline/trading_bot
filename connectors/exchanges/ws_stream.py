@@ -13,6 +13,11 @@ SYMBOL_MAP: dict[str, str] = {
     "SOLUSDT": "SOL/USDT",
     "BNBUSDT": "BNB/USDT",
     "XRPUSDT": "XRP/USDT",
+    "AVAXUSDT": "AVAX/USDT",
+    "LINKUSDT": "LINK/USDT",
+    "SUIUSDT": "SUI/USDT",
+    "DOGEUSDT": "DOGE/USDT",
+    "ADAUSDT": "ADA/USDT",
 }
 
 

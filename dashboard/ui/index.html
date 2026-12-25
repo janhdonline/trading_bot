@@ -3,8 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>ApexQuantLab v7.2 — Pro Live Charts · S+ ULTRA · Google AI Pro</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v7.2 — Real-Time 3-Tier Live Charts, RSI/MACD, L2 Depth Ladder, 60fps Motion & Google AI Pro Ready (Paper/Demo Mode)" />
+  <title>ApexQuantLab v7.3 — Mobile PWA · Live Alerts · Pro Charts</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v7.3 — Installable Mobile PWA, Autonomous S+ Alert Radar, 3-Tier Live Charts & Google AI Pro Ready (Paper/Demo Mode)" />
+  <meta name="theme-color" content="#020617" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <script src="https://unpkg.com/lightweight-charts@5.0.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -209,6 +215,21 @@
     .scan-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
     .mini-bar { height: 3px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
     .mini-fill { height: 100%; background: var(--blue); }
+    .alt-ribbon {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      margin: -6px 0 12px; padding: 6px 10px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      font-size: 11px; color: var(--muted);
+    }
+    .alt-chip {
+      background: var(--bg); border: 1px solid var(--border); color: var(--text-2);
+      padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;
+      transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast);
+    }
+    .alt-chip:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .alt-chip.active { border-color: var(--blue); background: var(--blue-soft); color: #93c5fd; }
+    .alert-form-grid { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.1fr) auto; gap: 6px; align-items: end; }
+    @media (max-width: 640px) { .alert-form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .alert-form-grid button { grid-column: 1 / -1; } }
 
     /* Main Workspace Grid */
     .workspace { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -453,7 +474,7 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         </span>
         <h1>ApexQuantLab</h1>
-        <span class="tag gold">v7.2 S+</span>
+        <span class="tag gold">v7.3 S+</span>
         <span class="tag green">DEMO</span>
       </div>
       <div class="hero-ticker">
@@ -464,6 +485,10 @@
     </div>
 
     <div class="hdr-right">
+      <button class="chip-toggle on" id="btn-sound-toggle" type="button" title="Toggle Alert Audio Chime">
+        <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24" style="vertical-align:-2px;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span id="sound-lbl">ON</span>
+      </button>
       <span id="btc-leader-tag" class="tag blue" title="Cross-Asset BTC Macro Leader Filter">BTC: NEUTRAL</span>
       <span id="cloud-mem-tag" class="tag" title="Persistence Layer">MEM: WAL</span>
       <span id="acct-tag" class="tag mono" title="Live Demo Equity & Daily PnL (-2.0% Auto Kill-Switch)">EQ: $10,000 | DAY: +0.00%</span>
@@ -524,8 +549,13 @@
         </div>
       </div>
 
-      <!-- 5-Pair Opportunity Ribbon (Live Prices + 24h Sparklines) -->
+      <!-- 5-Pair Core Opportunity Ribbon (Live Prices + 24h Sparklines) -->
       <div class="scanner-strip" id="scanner-strip"></div>
+
+      <!-- +5 Extended High-Liquidity Alt Watchlist (10-Pair Live Universe) -->
+      <div class="alt-ribbon" id="alt-ribbon">
+        <span>+5 Live Alts:</span>
+      </div>
 
       <div class="workspace">
         <!-- Left Column: Pro Live Trading Charts + L2 Depth Ladder + Positions -->
@@ -663,7 +693,7 @@
           <div class="panel-hdr">
             <span class="panel-title">
               <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--gold);"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
-              <span>v7.2 Apex S+ Dossier</span>
+              <span>v7.3 Apex S+ Dossier</span>
             </span>
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span id="grade-badge" class="tag">NO_TRADE</span>
@@ -741,6 +771,10 @@
               <span>Ask Gemini Pro</span>
             </button>
             <button class="btn green" id="btn-open-pos" type="button">Open Demo LONG</button>
+            <button class="btn ghost" id="btn-alert-trigger" type="button">
+              <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Alert at Trigger</span>
+            </button>
             <button class="btn ghost" id="btn-copy-ticket" type="button">
               <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <span>Copy Ticket</span>
@@ -764,6 +798,29 @@
           </div>
 
           <!-- Collapsible Deep-Dive Accordions (Clean on Mobile, Rich on Desktop) -->
+          <details class="acc" id="alerts-box">
+            <summary>
+              <span>Live Price Alerts &amp; Auto-Radar (<span id="alerts-count" class="mono">0</span> Active · Synced to Chart)</span>
+              <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div class="acc-body">
+              <div class="alert-form-grid" style="margin-bottom:8px;">
+                <div>
+                  <label for="alert-cond">Condition</label>
+                  <select id="alert-cond">
+                    <option value="ABOVE">Cross ABOVE</option>
+                    <option value="BELOW">Cross BELOW</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="alert-price">Target Price (USD)</label>
+                  <input id="alert-price" type="number" step="any" placeholder="e.g. 50500" class="mono" />
+                </div>
+                <button class="btn sm" id="btn-add-alert" type="button">Add Alert</button>
+              </div>
+              <div id="alerts-list"></div>
+            </div>
+          </details>
           <details class="acc" open>
             <summary>
               <span>Confluence Gate Diagnostics (Target &ge; 85/100 &amp; 4/6 Aligned)</span>
@@ -927,7 +984,19 @@
       </div>
 
       <div class="panel">
-        <div class="panel-hdr"><span class="panel-title">Empirical Knowledge Journal, Brier Calibration &amp; Loss Autopsy</span></div>
+        <div class="panel-hdr">
+          <span class="panel-title">Closed Paper Trade Analytics (Per-Pair &amp; Win Rate)</span>
+          <span class="tag blue" id="paper-analytics-badge">0 Closed</span>
+        </div>
+        <div class="kpi-grid" id="paper-analytics-kpis" style="margin-bottom:10px;"></div>
+        <div class="table-wrap" id="paper-analytics-table"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <span class="panel-title">Empirical Knowledge Journal, Brier Calibration &amp; Loss Autopsy</span>
+          <a class="btn ghost sm" id="btn-export-csv" href="/api/journal/export.csv" download="apex_quant_journal.csv" style="text-decoration:none;">Export CSV</a>
+        </div>
         <div class="kpi-grid" id="qs-metrics" style="margin-bottom:12px;"></div>
         <div class="table-wrap" id="journal-list"></div>
       </div>
@@ -970,7 +1039,48 @@
     let lastChartKey = '', lastCandlesMap = new Map(), lastHaBar = null;
     let lastPricesMap = {}, lastGaugeScore = 0, nextCandleSec = 0, nextFundingMs = 0;
     let pendingSseMsg = null, sseRafId = 0;
+    let soundEnabled = true;
+    const seenTriggeredAlertIds = new Set();
     const overlays = { ema20: true, ema50: true, ema200: true, bb: false, vwap: true, sr: true, signals: true, vol: true };
+
+    function playAlertChime() {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const osc1 = ctx.createOscillator(), g1 = ctx.createGain();
+        osc1.type = 'sine'; osc1.frequency.setValueAtTime(880, now);
+        g1.gain.setValueAtTime(0.08, now); g1.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc1.connect(g1); g1.connect(ctx.destination);
+        osc1.start(now); osc1.stop(now + 0.17);
+        const osc2 = ctx.createOscillator(), g2 = ctx.createGain();
+        osc2.type = 'sine'; osc2.frequency.setValueAtTime(1174.66, now + 0.14);
+        g2.gain.setValueAtTime(0.09, now + 0.14); g2.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        osc2.connect(g2); g2.connect(ctx.destination);
+        osc2.start(now + 0.14); osc2.stop(now + 0.38);
+        setTimeout(() => { try { ctx.close(); } catch (_) {} }, 500);
+      } catch (_) {}
+    }
+
+    const soundBtn = document.getElementById('btn-sound-toggle');
+    if (soundBtn) {
+      soundBtn.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        const lbl = document.getElementById('sound-lbl');
+        if (lbl) lbl.textContent = soundEnabled ? 'ON' : 'OFF';
+        soundBtn.classList.toggle('on', soundEnabled);
+        if (soundEnabled) playAlertChime();
+        showToast(`Alert audio chime ${soundEnabled ? 'enabled' : 'muted'}`, 'info');
+      });
+    }
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
 
     function showToast(msg, tone = 'info') {
       const stack = document.getElementById('toast-stack');
@@ -1371,6 +1481,20 @@
           priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.take_profit_2, color: '#10b981', lineWidth: 1, lineStyle: 2, title: pfx + 'TP2' }) });
         }
       }
+      // Custom Active Price Alert lines (v7.3)
+      const activeAlerts = (lastState?.alerts || []).filter(a => a.status === 'ACTIVE' && a.symbol === (lastState?.symbol || '') && a.target_price > 0);
+      for (const al of activeAlerts.slice(0, 6)) {
+        priceLines.push({
+          s: targetSeries,
+          pl: targetSeries.createPriceLine({
+            price: Number(al.target_price),
+            color: '#a855f7',
+            lineWidth: 1.4,
+            lineStyle: 2,
+            title: `ALERT ${al.condition === 'BELOW' ? '<=' : '>='}`,
+          }),
+        });
+      }
 
       renderOscPane(indicators);
       if (fitView) {
@@ -1580,6 +1704,18 @@
         </div>`;
       }).join('');
 
+      // +5 Extended Live Alts Ribbon (v7.3 on-demand lazy sync)
+      const altRibbon = document.getElementById('alt-ribbon');
+      if (altRibbon) {
+        const extPairs = st.extended_pairs || [];
+        altRibbon.innerHTML = `<span style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-right:2px;">+5 Live Alts</span>` +
+          extPairs.map(sym => {
+            const act = sym === st.symbol ? 'active' : '';
+            const shortSym = sym.replace('/USDT', '');
+            return `<button class="alt-chip ${act}" type="button" onclick="selectPair('${esc(sym)}')">${esc(shortSym)}</button>`;
+          }).join('');
+      }
+
       // Dual Microstructure + Live Top-5 L2 Orderbook Depth Ladder
       const ob = st.orderbook_levels || { bid_pct: 50, bids: [], asks: [] };
       const bidPct = Number(ob.bid_pct || 50);
@@ -1750,22 +1886,53 @@
         cBox.style.display = 'none';
       }
 
-      // Active Demo Positions (with live SSE update IDs)
+      // Custom Price Alerts (v7.3 Firestore Synced)
+      const alerts = st.alerts || [];
+      const activeAlertsCount = alerts.filter(a => a.status === 'ACTIVE').length;
+      const alCntEl = document.getElementById('alerts-count');
+      if (alCntEl) {
+        alCntEl.textContent = `${activeAlertsCount} Active`;
+        alCntEl.className = 'tag ' + (activeAlertsCount > 0 ? 'gold' : 'blue');
+      }
+      const alListEl = document.getElementById('alerts-list');
+      if (alListEl) {
+        alListEl.innerHTML = alerts.length
+          ? alerts.slice(0, 8).map(al => {
+              const stCls = al.status === 'TRIGGERED' ? 'green' : (al.status === 'ACTIVE' ? 'gold' : '');
+              const condTxt = al.condition === 'BELOW' ? '<=' : '>=';
+              return `<div class="list-item" style="padding:7px 10px;">
+                <div>
+                  <strong>${esc(al.symbol)}</strong>
+                  <span class="mono" style="margin-left:6px;color:var(--text);">${condTxt} ${fmtPx(al.target_price)}</span>
+                  <span class="tag ${stCls}" style="margin-left:6px;">${esc(al.status)}</span>
+                  ${al.note ? `<div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${esc(al.note)}</div>` : ''}
+                </div>
+                <button class="btn ghost sm" type="button" onclick="deleteAlert('${esc(al.id)}')" style="min-height:30px;padding:4px 8px;">Del</button>
+              </div>`;
+            }).join('')
+          : '<div style="font-size:11.5px;color:var(--muted);">No custom price alerts yet. Set a target price above or tap Alert at Trigger.</div>';
+      }
+
+      // Active Demo Positions (with live SSE update IDs & 1-Tap SL -> BE)
       const positions = st.open_positions || [];
       document.getElementById('pos-count').textContent = positions.length + ' Open';
       document.getElementById('positions-wrap').innerHTML = !positions.length
         ? '<div style="font-size:12px;color:var(--muted);">No active demo positions. Open a Paper position after verifying 8/8 shields.</div>'
-        : `<table><thead><tr><th>Pair</th><th>Entry / Mark</th><th>SL / TP1</th><th>Size / Risk</th><th>Unrealized PnL</th><th></th></tr></thead><tbody>` +
+        : `<table><thead><tr><th>Pair</th><th>Entry / Mark</th><th>SL / TP1</th><th>Size / Risk</th><th>Unrealized PnL</th><th>Actions</th></tr></thead><tbody>` +
           positions.map(p => {
             const pCls = p.unrealized_pnl_usd >= 0 ? 'pos' : 'neg';
             const sideCls = p.side === 'SHORT' ? 'red' : 'green';
+            const isBE = Math.abs(Number(p.stop_loss) - Number(p.entry_price)) < 1e-6 || Number(p.risk_pct || 0) === 0;
+            const beBtn = isBE
+              ? `<span class="tag green" style="margin-right:4px;">BE Locked</span>`
+              : `<button class="btn ghost sm" type="button" onclick="movePosBE('${esc(p.id)}')" style="min-height:30px;padding:4px 8px;margin-right:4px;" title="Move Stop Loss to Entry (Risk-Free Breakeven)">SL &rarr; BE</button>`;
             return `<tr>
               <td><strong>${esc(p.symbol)}</strong> <span class="tag ${sideCls}">${esc(p.side)}</span></td>
               <td class="mono">${fmtPx(p.entry_price)}<br/><span id="pos-mark-${esc(p.id)}" style="color:var(--muted);">${fmtPx(p.mark_price)}</span></td>
-              <td class="mono"><span class="neg">${fmtPx(p.stop_loss)}</span><br/><span class="pos">${fmtPx(p.take_profit_1)}</span></td>
+              <td class="mono"><span class="${isBE ? 'pos' : 'neg'}">${fmtPx(p.stop_loss)}</span><br/><span class="pos">${fmtPx(p.take_profit_1)}</span></td>
               <td class="mono">$${Number(p.notional_usd).toFixed(0)}<br/><span style="color:var(--muted);">${(p.risk_pct * 100).toFixed(2)}% ($${p.risk_usd})</span></td>
               <td id="pos-pnl-${esc(p.id)}" class="mono ${pCls}"><strong>${p.unrealized_pnl_usd >= 0 ? '+' : ''}$${p.unrealized_pnl_usd}</strong><br/>(${p.unrealized_pnl_pct >= 0 ? '+' : ''}${p.unrealized_pnl_pct}%)</td>
-              <td><button class="btn red sm" type="button" onclick="closePos('${esc(p.id)}')">Close</button></td>
+              <td style="white-space:nowrap;">${beBtn}<button class="btn red sm" type="button" onclick="closePos('${esc(p.id)}')" style="min-height:30px;padding:4px 8px;">Close</button></td>
             </tr>`;
           }).join('') + `</tbody></table>`;
 
@@ -1825,7 +1992,31 @@
         document.getElementById('tg-chat-id').value = st.integrations.telegram_chat_id || '';
       }
 
-      // Tab 5: Journal & QuantStats
+      // Tab 5: Closed Paper Trade Analytics (Per-Pair) + Journal & QuantStats
+      const pa = st.paper_analytics || { closed_trades: 0, win_rate_pct: 0, net_pnl_usd: 0, profit_factor: 0, by_symbol: [] };
+      const paBadge = document.getElementById('paper-analytics-badge');
+      if (paBadge) paBadge.textContent = `${pa.closed_trades || 0} Closed`;
+      const paKpis = document.getElementById('paper-analytics-kpis');
+      if (paKpis) {
+        const netSign = Number(pa.net_pnl_usd || 0) >= 0 ? '+' : '';
+        paKpis.innerHTML = [
+          ['Closed Paper', pa.closed_trades ?? 0],
+          ['Paper Win Rate', (pa.win_rate_pct ?? 0) + '%'],
+          ['Net Paper PnL', `${netSign}$${Number(pa.net_pnl_usd || 0).toFixed(2)}`],
+          ['Profit Factor', pa.profit_factor ?? 0],
+          ['Pairs Traded', (pa.by_symbol || []).length],
+        ].map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val mono">${v}</div></div>`).join('');
+      }
+      const paTbl = document.getElementById('paper-analytics-table');
+      if (paTbl) {
+        const rows = pa.by_symbol || [];
+        paTbl.innerHTML = rows.length
+          ? `<table><thead><tr><th>Pair</th><th>Trades</th><th>Win Rate</th><th>Profit Factor</th><th>Net PnL ($)</th></tr></thead><tbody>` +
+            rows.map(r => `<tr><td><strong>${esc(r.symbol)}</strong></td><td class="mono">${r.trades}</td><td class="mono">${r.win_rate_pct}%</td><td class="mono">${r.profit_factor}</td><td class="mono ${r.net_pnl_usd >= 0 ? 'pos' : 'neg'}">${r.net_pnl_usd >= 0 ? '+' : ''}$${Number(r.net_pnl_usd).toFixed(2)}</td></tr>`).join('') +
+            `</tbody></table>`
+          : '<div style="color:var(--muted);font-size:12px;">No closed paper trades yet. Close a demo position to populate per-pair analytics.</div>';
+      }
+
       const qs = st.quantstats || {};
       const cal = st.calibration || {};
       document.getElementById('qs-metrics').innerHTML = [
@@ -1858,11 +2049,75 @@
     async function closePos(id) {
       const r = await fetch('/api/positions/' + id + '/close', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       const d = await r.json();
-      document.getElementById('hub-status').textContent = r.ok
+      const msg = r.ok
         ? `Closed ${d.closed.symbol} | Realized PnL: $${d.closed.realized_pnl_usd} (${d.closed.realized_pnl_pct}%)`
         : (d.detail || 'Close failed');
+      document.getElementById('hub-status').textContent = msg;
+      showToast(msg, r.ok ? 'ok' : 'err');
       await refreshState();
     }
+    async function movePosBE(id) {
+      const r = await fetch('/api/positions/' + id + '/breakeven', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
+      const d = await r.json();
+      const msg = r.ok
+        ? `Locked ${d.position.symbol} Stop Loss to Breakeven (${fmtPx(d.position.stop_loss)}) — Risk 0%`
+        : (d.detail || 'Breakeven update failed');
+      document.getElementById('hub-status').textContent = msg;
+      showToast(msg, r.ok ? 'ok' : 'err');
+      await refreshState();
+    }
+    async function deleteAlert(id) {
+      const r = await fetch('/api/alerts/' + id, { method: 'DELETE', headers: headersJson, credentials: 'same-origin' });
+      if (r.ok) showToast('Price alert removed', 'info');
+      await refreshState();
+    }
+    document.getElementById('btn-add-alert')?.addEventListener('click', async () => {
+      const sym = lastState?.symbol || 'BTC/USDT';
+      const cond = document.getElementById('alert-cond')?.value || 'ABOVE';
+      const px = Number(document.getElementById('alert-price')?.value || 0);
+      if (!px || px <= 0) {
+        showToast('Enter a valid target price first', 'err');
+        return;
+      }
+      const r = await fetch('/api/alerts', {
+        method: 'POST', headers: headersJson, credentials: 'same-origin',
+        body: JSON.stringify({ symbol: sym, condition: cond, target_price: px, note: `Custom ${cond} alert` }),
+      });
+      const d = await r.json();
+      if (r.ok) {
+        const inp = document.getElementById('alert-price');
+        if (inp) inp.value = '';
+        showToast(`Alert armed: ${sym} ${cond === 'BELOW' ? '<=' : '>='} ${fmtPx(px)}`, 'gold');
+        await refreshState();
+      } else {
+        showToast(d.detail || 'Could not create alert', 'err');
+      }
+    });
+    document.getElementById('btn-alert-trigger')?.addEventListener('click', async () => {
+      const sym = lastState?.symbol || 'BTC/USDT';
+      const d = lastState?.dossier || {};
+      const candles = lastState?.candles || [];
+      const curPx = candles.length ? Number(candles[candles.length - 1].close) : 0;
+      let targetPx = (d.symbol === sym && Number(d.trigger_price) > 0) ? Number(d.trigger_price) : 0;
+      if (!targetPx && curPx > 0) targetPx = selectedSide === 'SHORT' ? curPx * 0.995 : curPx * 1.005;
+      if (!targetPx) {
+        showToast('No live price available for alert', 'err');
+        return;
+      }
+      const cond = targetPx >= curPx ? 'ABOVE' : 'BELOW';
+      const r = await fetch('/api/alerts', {
+        method: 'POST', headers: headersJson, credentials: 'same-origin',
+        body: JSON.stringify({ symbol: sym, condition: cond, target_price: Number(targetPx.toFixed(4)), note: `1-Tap Trigger (${selectedSide})` }),
+      });
+      if (r.ok) {
+        const box = document.getElementById('alerts-box');
+        if (box) box.open = true;
+        showToast(`Trigger alert armed: ${sym} ${cond === 'BELOW' ? '<=' : '>='} ${fmtPx(targetPx)}`, 'gold');
+        await refreshState();
+      } else {
+        showToast('Could not create trigger alert', 'err');
+      }
+    });
 
     document.getElementById('btn-scan-all').onclick = () => withBusy(document.getElementById('btn-scan-all'), async () => {
       const r = await fetch('/api/scan-all', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
@@ -1987,7 +2242,7 @@
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const riskUsd = eq * rPct;
       const sizeUsd = dist > 0 ? (riskUsd / dist) * entry : 0;
-      const ticket = `[ApexQuantLab v7.2] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
+      const ticket = `[ApexQuantLab v7.3] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ticket);
         document.getElementById('hub-status').textContent = 'Copied Trade Ticket: ' + ticket;
@@ -2264,6 +2519,20 @@
             pEl.innerHTML = `<strong>${p.unrealized_pnl_usd >= 0 ? '+' : ''}$${p.unrealized_pnl_usd}</strong><br/>(${p.unrealized_pnl_pct >= 0 ? '+' : ''}${p.unrealized_pnl_pct}%)`;
           }
         }
+      }
+      if (Array.isArray(msg.triggered_alerts) && msg.triggered_alerts.length) {
+        let anyNew = false;
+        for (const ta of msg.triggered_alerts) {
+          const aid = ta.id || `${ta.symbol}:${ta.target_price}`;
+          if (!seenTriggeredAlertIds.has(aid)) {
+            seenTriggeredAlertIds.add(aid);
+            anyNew = true;
+            playAlertChime();
+            const cTxt = ta.condition === 'BELOW' ? '<=' : '>=';
+            showToast(`ALERT HIT: ${ta.symbol} ${cTxt} ${fmtPx(ta.target_price)} (Now ${fmtPx(ta.trigger_price_seen || ta.target_price)})`, 'gold');
+          }
+        }
+        if (anyNew) refreshState();
       }
     }
 

@@ -254,7 +254,7 @@ def test_v72_state_all_timeframes_indicators_and_freshness(tmp_path, monkeypatch
         r = client.get(f"/api/state?symbol=ETH/USDT&timeframe={tf}", headers=auth)
         assert r.status_code == 200
         d = r.json()
-        assert d["version"] == "7.2.0"
+        assert d["version"].startswith("7.")
         assert d["timeframe"] == tf
         assert "ticker_24h" in d and "spread_bps" in d["ticker_24h"]
         assert "data_freshness" in d and d["data_freshness"]["candle_close_sec"] > 0

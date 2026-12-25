@@ -401,3 +401,216 @@ class KnowledgeBase:
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def sync_position_to_cloud(self, position_id: str) -> bool:
+        """Mirror an updated demo_positions row to Firestore (fixes PaperBroker auto-fill gap)."""
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM demo_positions WHERE id = ?", (position_id,)
+            ).fetchone()
+        if not row:
+            return False
+        self._sync_doc("demo_positions", position_id, dict(row))
+        return True
+
+    def move_position_sl_to_breakeven(self, position_id: str) -> dict[str, Any] | None:
+        """Lock an OPEN demo position's stop_loss to entry_price and release risk heat."""
+        updated_doc: dict[str, Any] | None = None
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM demo_positions WHERE id = ? AND status = 'OPEN'",
+                (position_id,),
+            ).fetchone()
+            if not row:
+                return None
+            entry = float(row["entry_price"])
+            conn.execute(
+                """
+                UPDATE demo_positions
+                SET stop_loss = ?, risk_usd = 0.0, risk_pct = 0.0
+                WHERE id = ? AND status = 'OPEN'
+                """,
+                (entry, position_id),
+            )
+            fresh = conn.execute(
+                "SELECT * FROM demo_positions WHERE id = ?", (position_id,)
+            ).fetchone()
+            if fresh:
+                updated_doc = dict(fresh)
+        if updated_doc:
+            self._sync_doc("demo_positions", position_id, updated_doc)
+        return updated_doc
+
+    def create_price_alert(
+        self,
+        *,
+        symbol: str,
+        condition: str,
+        target_price: float,
+        note: str = "",
+    ) -> dict[str, Any]:
+        from uuid import uuid4
+
+        alert_id = str(uuid4())
+        clean_cond = "BELOW" if str(condition).upper() == "BELOW" else "ABOVE"
+        now_iso = utc_now().isoformat()
+        clean_note = note.strip()[:200]
+        doc = {
+            "id": alert_id,
+            "symbol": symbol,
+            "condition": clean_cond,
+            "target_price": round(float(target_price), 4),
+            "note": clean_note,
+            "status": "ACTIVE",
+            "created_at": now_iso,
+            "triggered_at": None,
+        }
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO price_alerts (
+                    id, symbol, condition, target_price, note, status, created_at, triggered_at
+                ) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, NULL)
+                """,
+                (alert_id, symbol, clean_cond, doc["target_price"], clean_note, now_iso),
+            )
+        self._sync_doc("price_alerts", alert_id, doc)
+        return doc
+
+    def list_price_alerts(self, limit: int = 40) -> list[dict[str, Any]]:
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM price_alerts
+                WHERE status != 'CANCELED'
+                ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def cancel_price_alert(self, alert_id: str) -> bool:
+        canceled_doc: dict[str, Any] | None = None
+        with db_session(self.db_path) as conn:
+            row = conn.execute("SELECT * FROM price_alerts WHERE id = ?", (alert_id,)).fetchone()
+            if not row:
+                return False
+            conn.execute("UPDATE price_alerts SET status = 'CANCELED' WHERE id = ?", (alert_id,))
+            fresh = conn.execute("SELECT * FROM price_alerts WHERE id = ?", (alert_id,)).fetchone()
+            if fresh:
+                canceled_doc = dict(fresh)
+        if canceled_doc:
+            self._sync_doc("price_alerts", alert_id, canceled_doc)
+        return True
+
+    def evaluate_price_alerts(self, current_prices: dict[str, float]) -> list[dict[str, Any]]:
+        """Evaluate all ACTIVE alerts against live prices and trigger any crossed targets."""
+        triggered: list[dict[str, Any]] = []
+        now_iso = utc_now().isoformat()
+        with db_session(self.db_path) as conn:
+            rows = conn.execute("SELECT * FROM price_alerts WHERE status = 'ACTIVE'").fetchall()
+            for r in rows:
+                sym = str(r["symbol"])
+                px = current_prices.get(sym)
+                if px is None or px <= 0:
+                    continue
+                target = float(r["target_price"])
+                cond = str(r["condition"]).upper()
+                hit = (px >= target) if cond == "ABOVE" else (px <= target)
+                if not hit:
+                    continue
+                conn.execute(
+                    """
+                    UPDATE price_alerts
+                    SET status = 'TRIGGERED', triggered_at = ?
+                    WHERE id = ? AND status = 'ACTIVE'
+                    """,
+                    (now_iso, r["id"]),
+                )
+                doc = dict(r)
+                doc["status"] = "TRIGGERED"
+                doc["triggered_at"] = now_iso
+                doc["trigger_price_seen"] = round(float(px), 4)
+                triggered.append(doc)
+        for doc in triggered:
+            self._sync_doc("price_alerts", str(doc["id"]), doc)
+        return triggered
+
+    def get_paper_analytics(self) -> dict[str, Any]:
+        """Compute per-pair and overall closed paper-trade performance metrics."""
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM demo_positions WHERE status = 'CLOSED' ORDER BY closed_at DESC"
+            ).fetchall()
+        if not rows:
+            return {
+                "closed_trades": 0,
+                "win_rate_pct": 0.0,
+                "net_pnl_usd": 0.0,
+                "profit_factor": 0.0,
+                "by_symbol": [],
+                "recent_closed": [],
+            }
+        by_sym: dict[str, dict[str, float]] = {}
+        gross_win = 0.0
+        gross_loss = 0.0
+        total_wins = 0
+        net_pnl = 0.0
+        for r in rows:
+            sym = str(r["symbol"])
+            pnl = float(r["realized_pnl_usd"] or 0.0)
+            net_pnl += pnl
+            if pnl > 0:
+                gross_win += pnl
+                total_wins += 1
+            elif pnl < 0:
+                gross_loss += abs(pnl)
+            st = by_sym.setdefault(
+                sym,
+                {
+                    "trades": 0.0,
+                    "wins": 0.0,
+                    "net_pnl": 0.0,
+                    "gross_win": 0.0,
+                    "gross_loss": 0.0,
+                },
+            )
+            st["trades"] += 1
+            st["net_pnl"] += pnl
+            if pnl > 0:
+                st["wins"] += 1
+                st["gross_win"] += pnl
+            elif pnl < 0:
+                st["gross_loss"] += abs(pnl)
+
+        pair_rows = []
+        for sym, st in sorted(by_sym.items(), key=lambda kv: kv[1]["net_pnl"], reverse=True):
+            t_cnt = int(st["trades"])
+            pf = (
+                round(st["gross_win"] / st["gross_loss"], 2)
+                if st["gross_loss"] > 0
+                else (round(st["gross_win"], 2) if st["gross_win"] > 0 else 0.0)
+            )
+            pair_rows.append(
+                {
+                    "symbol": sym,
+                    "trades": t_cnt,
+                    "win_rate_pct": round((st["wins"] / t_cnt) * 100.0, 1) if t_cnt else 0.0,
+                    "net_pnl_usd": round(st["net_pnl"], 2),
+                    "profit_factor": pf,
+                }
+            )
+        overall_pf = (
+            round(gross_win / gross_loss, 2)
+            if gross_loss > 0
+            else (round(gross_win, 2) if gross_win > 0 else 0.0)
+        )
+        return {
+            "closed_trades": len(rows),
+            "win_rate_pct": round((total_wins / len(rows)) * 100.0, 1),
+            "net_pnl_usd": round(net_pnl, 2),
+            "profit_factor": overall_pf,
+            "by_symbol": pair_rows,
+            "recent_closed": [dict(r) for r in rows[:15]],
+        }

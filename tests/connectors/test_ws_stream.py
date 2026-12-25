@@ -15,7 +15,8 @@ def test_parse_mini_ticker_valid_and_invalid_payloads():
     assert parse_mini_ticker(direct) == ("SOL/USDT", 142.3)
 
     assert parse_mini_ticker("not-json") is None
-    assert parse_mini_ticker(json.dumps({"s": "DOGEUSDT", "c": "0.15"})) is None
+    assert parse_mini_ticker(json.dumps({"s": "DOGEUSDT", "c": "0.15"})) == ("DOGE/USDT", 0.15)
+    assert parse_mini_ticker(json.dumps({"s": "SHIBUSDT", "c": "0.00002"})) is None
     assert parse_mini_ticker(json.dumps({"s": "BTCUSDT", "c": "-1"})) is None
 
 

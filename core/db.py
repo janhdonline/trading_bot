@@ -65,6 +65,20 @@ CREATE TABLE IF NOT EXISTS demo_positions (
 
 CREATE INDEX IF NOT EXISTS idx_demo_positions_status
     ON demo_positions(status);
+
+CREATE TABLE IF NOT EXISTS price_alerts (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    condition TEXT NOT NULL, -- ABOVE | BELOW
+    target_price REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'ACTIVE', -- ACTIVE | TRIGGERED | CANCELED
+    created_at TEXT NOT NULL,
+    triggered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_alerts_status
+    ON price_alerts(status);
 """
 
 

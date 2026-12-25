@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -27,6 +29,8 @@ from core.registry import ModuleRegistry
 from core.risk_engine import RiskEngine
 from core.schemas import TradeDossier
 from dashboard.api.sync_worker import (
+    ALL_SUPPORTED_PAIRS,
+    EXTENDED_PAIRS,
     SUPPORTED_PAIRS,
     LiveSyncWorker,
     compute_overlay_series,
@@ -91,6 +95,13 @@ class LLMConfigRequest(BaseModel):
 
 class GeminiNoteRequest(BaseModel):
     verdict_note: str = Field(min_length=2, max_length=1000)
+
+
+class PriceAlertRequest(BaseModel):
+    symbol: str = "BTC/USDT"
+    condition: Literal["ABOVE", "BELOW"] = "ABOVE"
+    target_price: float = Field(gt=0)
+    note: str = Field(default="", max_length=200)
 
 
 class IntegrationsConfigRequest(BaseModel):
@@ -232,18 +243,51 @@ def create_app(
             "on_decision_fn": _decision,
         }
 
+    triggered_alert_feed: list[dict[str, Any]] = []
+
+    def _push_triggered_alerts(items: list[dict[str, Any]]) -> None:
+        if not items:
+            return
+        triggered_alert_feed.extend(items)
+        if len(triggered_alert_feed) > 15:
+            del triggered_alert_feed[:-15]
+
     def _on_ws_tick(sym: str, price: float) -> None:
         sync_worker.apply_live_price(sym, price)
+        prices_now = sync_worker.current_prices()
+        hit = kb.evaluate_price_alerts({sym: price})
+        if hit:
+            _push_triggered_alerts(hit)
         now = time.time()
         if now - float(state["last_ws_broker_ts"]) >= 2.0:
             state["last_ws_broker_ts"] = now
-            paper_broker.process_price_ticks(sync_worker.current_prices())
+            paper_broker.process_price_ticks(prices_now)
 
     run_bg = (
         enable_background_sync
         if enable_background_sync is not None
         else os.environ.get("QUANT_ENABLE_BG_SYNC", "0") == "1"
     )
+
+    async def _autonomous_s_plus_radar_loop() -> None:
+        """Periodically scan all 5 Core pairs (every 60s) to surface S+ ULTRA setups live."""
+        await asyncio.sleep(6.0)
+        while True:
+            try:
+                confluence_gate.weights = registry.get_weights() or confluence_gate.weights
+                results = list(
+                    await asyncio.gather(*[_scan_single_pair(s) for s in SUPPORTED_PAIRS])
+                )
+                results.sort(key=lambda r: (r["passed"], r["confluence_score"]), reverse=True)
+                state["scanner"] = results
+                hit = kb.evaluate_price_alerts(sync_worker.current_prices())
+                if hit:
+                    _push_triggered_alerts(hit)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(60.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -262,6 +306,7 @@ def create_app(
                     ws_stream.run_forever(_on_ws_tick, on_event=sync_worker.apply_ws_event)
                 )
             )
+            bg_tasks.append(asyncio.create_task(_autonomous_s_plus_radar_loop()))
             if integrations.settings.telegram_bot_token:
                 tg_poller = TelegramSync(
                     integrations.settings.telegram_bot_token,
@@ -280,8 +325,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v7.2",
-        version="7.2.0",
+        title="Agent-Native Modular Quant OS v7.3",
+        version="7.3.0",
         lifespan=lifespan,
     )
 
@@ -337,6 +382,7 @@ def create_app(
             "https://fonts.gstatic.com; "
             "script-src 'self' 'unsafe-inline' https://unpkg.com; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "worker-src 'self'; "
             "img-src 'self' data:;"
         )
         resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -346,17 +392,64 @@ def create_app(
     async def favicon() -> Response:
         return Response(status_code=204)
 
+    @app.get("/icon.svg", include_in_schema=False)
+    async def pwa_icon() -> Response:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+            '<rect width="512" height="512" rx="112" fill="#020617"/>'
+            '<rect x="28" y="28" width="456" height="456" rx="92" fill="#0e1223" '
+            'stroke="#3b82f6" stroke-width="12"/>'
+            '<g fill="none" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M256 96L96 176l160 80 160-80-160-80z" stroke="#f59e0b"/>'
+            '<path d="M96 256l160 80 160-80" stroke="#3b82f6"/>'
+            '<path d="M96 336l160 80 160-80" stroke="#22c55e"/>'
+            "</g></svg>"
+        )
+        return Response(content=svg, media_type="image/svg+xml")
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def pwa_manifest() -> Response:
+        manifest = {
+            "name": "ApexQuantLab — S+ Crypto Quant Terminal",
+            "short_name": "ApexQuantLab",
+            "description": "Real-Time S+ ULTRA Crypto Quant & Google AI Pro Decision Terminal",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#020617",
+            "theme_color": "#020617",
+            "orientation": "any",
+            "icons": [
+                {
+                    "src": "/icon.svg",
+                    "sizes": "192x192 512x512",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                }
+            ],
+        }
+        return Response(content=json.dumps(manifest), media_type="application/manifest+json")
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def pwa_service_worker() -> Response:
+        js = (
+            "self.addEventListener('install', () => self.skipWaiting());\n"
+            "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
+            "self.addEventListener('fetch', () => {});\n"
+        )
+        return Response(content=js, media_type="application/javascript")
+
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "7.2.0",
+            "version": "7.3.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
             "ws_source": ws_stream.active_ws_source,
             "cloud_memory_enabled": firestore_sync.enabled,
             "ai_mode": "GEMINI_API" if llm_client.status == "ACTIVE" else "ZERO_API_QUANT_PRO",
+            "pwa_enabled": True,
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -409,10 +502,15 @@ def create_app(
         timeframe: str | None = None,
         _user: str = Depends(require_auth),
     ) -> dict[str, Any]:
-        sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
+        sym = symbol if symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
         tf = timeframe if timeframe in ("5m", "15m", "1h", "4h", "1d") else state["timeframe"]
         state["symbol"] = sym
         state["timeframe"] = tf
+        if run_bg and sym in EXTENDED_PAIRS and sym not in sync_worker.last_sync_by_symbol:
+            try:
+                await sync_worker.sync_once(sym)
+            except Exception:
+                pass
 
         candles = sync_worker.get_bars(sym, tf)
         indicators = compute_overlay_series(candles)
@@ -497,7 +595,7 @@ def create_app(
         ticker_24h = sync_worker.get_ticker_24h(sym)
 
         return {
-            "version": "7.2.0",
+            "version": "7.3.0",
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": ticker_24h["change_24h_pct"],
@@ -524,7 +622,11 @@ def create_app(
             "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
             "max_portfolio_heat_pct": risk_engine.limits.max_portfolio_heat_pct,
             "open_positions": kb.list_open_positions(prices),
+            "alerts": kb.list_price_alerts(40),
+            "paper_analytics": kb.get_paper_analytics(),
             "supported_pairs": SUPPORTED_PAIRS,
+            "extended_pairs": EXTENDED_PAIRS,
+            "all_pairs": ALL_SUPPORTED_PAIRS,
             "scanner": state["scanner"],
             "sync_source": sync_worker.sync_source,
             "ws_connected": ws_stream.connected,
@@ -573,8 +675,13 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         res = await sync_worker.sync_once(state["symbol"])
-        broker_res = paper_broker.process_price_ticks(sync_worker.current_prices())
+        prices_now = sync_worker.current_prices()
+        hit = kb.evaluate_price_alerts(prices_now)
+        if hit:
+            _push_triggered_alerts(hit)
+        broker_res = paper_broker.process_price_ticks(prices_now)
         res["broker_events"] = broker_res["events"]
+        res["triggered_alerts"] = hit
         return res
 
     @app.get("/api/stream")
@@ -591,7 +698,7 @@ def create_app(
                 bars_tf = sync_worker.get_bars(sym, tf)
                 last_bar = bars_tf[-1] if bars_tf else None
                 prices_now = sync_worker.current_prices()
-                changes_now = {s: sync_worker.get_24h_change_pct(s) for s in SUPPORTED_PAIRS}
+                changes_now = {s: sync_worker.get_24h_change_pct(s) for s in ALL_SUPPORTED_PAIRS}
                 t24 = sync_worker.get_ticker_24h(sym)
                 fresh = sync_worker.get_data_freshness(
                     sym,
@@ -632,6 +739,7 @@ def create_app(
                         "ticker_24h": t24,
                         "data_freshness": fresh,
                         "open_positions_pnl": open_pnl,
+                        "triggered_alerts": triggered_alert_feed[-5:],
                         "verdict": state["latest_dossier"].verdict,
                         "side": state["latest_dossier"].side,
                         "kill_switch": risk_engine.kill_switch_state,
@@ -653,7 +761,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        sym = req.symbol if req.symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
         state["equity_usd"] = req.equity_usd
         state["risk_pct"] = req.risk_pct
         snap = sync_worker.build_snapshot(sym)
@@ -767,7 +875,7 @@ def create_app(
         symbol: str | None = None,
         _user: str = Depends(require_auth),
     ) -> dict[str, Any]:
-        sym = symbol if symbol in SUPPORTED_PAIRS else state["symbol"]
+        sym = symbol if symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
         fact = state.get("latest_fact")
         dossier: TradeDossier = state["latest_dossier"]
         if fact is None or fact.symbol != sym or dossier.symbol != sym:
@@ -806,7 +914,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        sym = req.symbol if req.symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
         snap = sync_worker.build_snapshot(sym)
         dossier: TradeDossier = state["latest_dossier"]
         side: Literal["LONG", "SHORT"] = req.side
@@ -917,6 +1025,81 @@ def create_app(
             "closed": closed,
             "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
         }
+
+    @app.post("/api/positions/{position_id}/breakeven")
+    async def move_position_breakeven(
+        position_id: str,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        updated = kb.move_position_sl_to_breakeven(position_id)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Open demo position not found")
+        return {
+            "ok": True,
+            "position": updated,
+            "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
+        }
+
+    @app.get("/api/alerts")
+    async def list_alerts(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        return {"alerts": kb.list_price_alerts(50)}
+
+    @app.post("/api/alerts")
+    async def create_alert(
+        req: PriceAlertRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        sym = req.symbol if req.symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
+        alert = kb.create_price_alert(
+            symbol=sym,
+            condition=req.condition,
+            target_price=req.target_price,
+            note=req.note,
+        )
+        return {"ok": True, "alert": alert}
+
+    @app.delete("/api/alerts/{alert_id}")
+    async def delete_alert(
+        alert_id: str,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        ok = kb.cancel_price_alert(alert_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return {"ok": True, "alert_id": alert_id}
+
+    @app.get("/api/journal/export.csv")
+    async def export_journal_csv(_user: str = Depends(require_auth)) -> Response:
+        rows = kb.list_journal(500)
+        buf = io.StringIO()
+        cols = [
+            "created_at",
+            "symbol",
+            "verdict",
+            "status",
+            "regime",
+            "entry_price",
+            "stop_loss",
+            "take_profit_1",
+            "rr_ratio",
+            "confidence",
+            "outcome_1h_pct",
+            "outcome_6h_pct",
+            "outcome_24h_pct",
+            "summary",
+        ]
+        writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(r)
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="apex_quant_journal.csv"'},
+        )
 
     @app.post("/api/decision/approve")
     async def approve_decision(
@@ -1100,7 +1283,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
-        sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
+        sym = req.symbol if req.symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
         bars = sync_worker.bars_by_symbol[sym]
         btc_bars = sync_worker.bars_by_symbol.get("BTC/USDT")
         source = sync_worker.sync_source

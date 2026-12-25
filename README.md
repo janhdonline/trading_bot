@@ -1,6 +1,6 @@
-# Agent-Native Modular Quant OS (v7.2.0 — Real-Time 3-Tier Live Charts, TradingView Parity & Google AI Pro)
+# Agent-Native Modular Quant OS (v7.3.0 — Mobile PWA, Live Price Alerts, Pro Trade Manager & 10-Pair Universe)
 
-Institutional-grade, real-data **Crypto Quant & AI Decision Terminal** built strictly for **Paper/Demo Mode** and **Co-Pilot Human-in-the-Loop** execution — designed to run at **\$0/month** with your existing **Google AI Pro** account and **zero paid third-party APIs**.
+Institutional-grade, real-data **Crypto Quant & AI Decision Terminal** built strictly for **Paper/Demo Mode** and **Co-Pilot Human-in-the-Loop** execution — designed to run at **\$0/month** on Google Cloud Starter Tier + Firestore Enterprise with your existing **Google AI Pro** account and **zero paid third-party APIs**.
 
 ## Quick Start
 ```bash
@@ -8,13 +8,17 @@ Institutional-grade, real-data **Crypto Quant & AI Decision Terminal** built str
 ```
 Open `http://127.0.0.1:8000` (user: `admin`, password in `.env`).
 
-## Highlights (`v7.2.0`)
-- **100% Real-Time 3-Tier Exchange Feeds & Chart-to-Engine Parity (`core/indicators.py`, `connectors/exchanges/public_feed.py`, `connectors/exchanges/ws_stream.py`, `dashboard/api/sync_worker.py`):**
-  - Fetches **250 real candles** across `5m / 15m / 1h / 4h / 1d` via parallel `asyncio.gather` — fixing true `EMA 200` convergence across both the chart and live `TAIndicatorsPlugin` (eliminating silent `EMA 50` fallback) and aligning **00:00 UTC Daily-Reset Session VWAP**, **Bollinger Bands (20,2)**, **Wilder RSI(14)**, and **MACD(12,26,9)**.
-  - **3-Tier Real Exchange Failover** (`Binance data-api` -> `Bybit V5` -> `OKX V5`) + **Dual-Stream WebSocket** (`@miniTicker` + `@bookTicker` for live best bid/ask/spread + automatic **Bybit V5 WS failover**) + **OHLCV Anomaly Guard** + **Boot-Time 5-Pair Hydration** + **UTC Candle Rollover**.
-- **Pro TradingView Lightweight Charts v5 Suite & 60fps Motion (`dashboard/ui/index.html`, `dashboard/api/app.py`):**
-  - Sub-second live candle streaming via `1.0s` `rAF`-batched SSE (preserving user zoom/pan), floating OHLCV Crosshair HUD, `5M–1D` timeframes, `Candles / Heikin-Ashi / Area`, `LOCAL (BST) / UTC` timezone toggle, on-chart **`S+` & Liquidity Sweep Signal Markers**, **`OFF | RSI 14 | MACD`** synchronized sub-pane, **Live Top-5 L2 Orderbook Depth Ladder + Taker Flow**, **5-Pair 24h SVG Sparklines**, live Candle Close & Funding countdowns, **1-Tap Mobile Fullscreen Chart**, GPU price tick flashes, shimmer loaders, and floating toast notifications (`0` console errors, `0` horizontal overflow at `375×812` & `1440×920`).
-- **Zero-API Quant Bull vs. Bear Debate + 1-Tap Google AI Pro Bridge (`intelligence/ai_council.py`):** Works out-of-the-box with **0 API keys** (`AI: QUANT+PRO`): every `Deep Analyze (8-Pt)` generates deterministic 3-point Bull & Bear cases + Change-of-Mind invalidation, while **`Ask Gemini Pro`** copies a structured 8-Point Shield prompt for **Google AI Pro** (`gemini.google.com/app` / `aistudio.google.com`) and logs verdicts straight into Cloud Firestore.
-- **`S+ ULTRA` Precision Decision Engine & Permanent Cloud Memory (`plugins/ta_indicators/adapter.py`, `core/firestore_sync.py`, `firestore.rules`):** Audited across 21,500 real Binance candles with positive OOS Expectancy on 5/5 pairs ([reports/backtest_v7_s_plus.md](reports/backtest_v7_s_plus.md)), backed by server-only Firestore Enterprise `apex-quant-db` (`firestore.rules` audited `5/5`).
+## Highlights (`v7.3.0`)
+- **Installable Mobile PWA (`dashboard/api/app.py`, `dashboard/ui/index.html`):**
+  - Unauthenticated `/manifest.webmanifest`, crisp `/icon.svg`, and network-first `/sw.js` with `worker-src 'self'` CSP — installable directly on Android/iOS Home Screen as a standalone OLED mobile trading app (`0` console errors, `0` horizontal overflow at `375×812`).
+- **Autonomous 60s `S+ ULTRA` Background Radar & Custom Price Alerts (`core/db.py`, `core/firestore_sync.py`, `intelligence/knowledge_base.py`, `dashboard/api/app.py`):**
+  - Persistent SQLite + Firestore-synced `price_alerts` (`ABOVE` / `BELOW`) evaluated on every sub-second WebSocket tick, streaming instant `triggered_alerts` over SSE with a synthesized **Web Audio API chime** + Sound Bell toggle (`ON/OFF`), **1-Tap `Alert at Trigger`**, purple dashed **`ALERT`** lines directly on the Pro Chart, and autonomous 60s `S+ ULTRA` background Telegram radar.
+- **Pro Active Trade Manager & Closed-Trade Analytics (`intelligence/paper_broker.py`, `intelligence/knowledge_base.py`, `dashboard/ui/index.html`):**
+  - Fixes Firestore cloud sync on automatic `TP1_PARTIAL_BREAKEVEN`, `ATR_TRAIL_UPDATE`, and `TP2_FULL_EXIT` so Cloud Run cold starts never lose a Breakeven lock.
+  - Adds **1-Tap `SL -> BE`** (`POST /api/positions/{id}/breakeven`) on active demo positions, **Per-Pair Closed Paper Analytics** in Tab 5, and **1-Tap CSV Journal Export** (`GET /api/journal/export.csv`).
+- **Expanded 10-Pair Live Universe & Full H1 2027 Macro Calendar (`connectors/exchanges/ws_stream.py`, `dashboard/api/sync_worker.py`, `config/events_calendar.json`):**
+  - Adds **`+5 Live Alts`** (`AVAX/USDT`, `LINK/USDT`, `SUI/USDT`, `DOGE/USDT`, `ADA/USDT`) alongside the 5 Core pairs with live WS streams and lazy on-demand 250-bar hydration, plus **16 high-impact H1 2027 US FOMC, CPI, and NFP** macro veto timestamps.
+- **100% Real-Time 3-Tier Live Charts & Google AI Pro Zero-API Mode (`core/indicators.py`, `intelligence/ai_council.py`):**
+  - True 250-bar `EMA 20/50/200`, 00:00 UTC Session VWAP, `RSI 14 / MACD` sub-pane, Top-5 L2 Orderbook Depth Ladder, 24h Sparklines, 3-Tier Exchange Failover (`Binance -> Bybit V5 -> OKX V5`), and Zero-API Quant Bull/Bear Debate + 1-Tap `Ask Gemini Pro` bridge.
 
 See [docs/USER_GUIDE.md](docs/USER_GUIDE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [design-system/apex-quant-lab/MASTER.md](design-system/apex-quant-lab/MASTER.md).

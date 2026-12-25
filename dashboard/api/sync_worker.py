@@ -14,6 +14,8 @@ from core.schemas import MarketSnapshot, OHLCVBar
 from intelligence.knowledge_base import KnowledgeBase
 
 SUPPORTED_PAIRS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT"]
+EXTENDED_PAIRS = ["AVAX/USDT", "LINK/USDT", "SUI/USDT", "DOGE/USDT", "ADA/USDT"]
+ALL_SUPPORTED_PAIRS = SUPPORTED_PAIRS + EXTENDED_PAIRS
 TIMEFRAME_MS: dict[str, int] = {
     "5m": 300_000,
     "15m": 900_000,
@@ -27,6 +29,11 @@ _PAIR_PROFILES: dict[str, dict[str, float]] = {
     "SOL/USDT": {"base": 188.0, "drift": 0.62, "imb": 0.31, "cvd": 88.2, "fund": 0.00008},
     "BNB/USDT": {"base": 685.0, "drift": 0.06, "imb": 0.03, "cvd": -4.2, "fund": 0.0002},
     "XRP/USDT": {"base": 2.38, "drift": -0.22, "imb": -0.19, "cvd": -39.0, "fund": 0.0006},
+    "AVAX/USDT": {"base": 34.5, "drift": 0.25, "imb": 0.12, "cvd": 15.0, "fund": 0.0001},
+    "LINK/USDT": {"base": 21.4, "drift": 0.30, "imb": 0.18, "cvd": 22.0, "fund": 0.0001},
+    "SUI/USDT": {"base": 3.85, "drift": 0.40, "imb": 0.20, "cvd": 30.0, "fund": 0.0001},
+    "DOGE/USDT": {"base": 0.32, "drift": 0.15, "imb": 0.08, "cvd": 11.0, "fund": 0.00015},
+    "ADA/USDT": {"base": 0.88, "drift": 0.10, "imb": 0.05, "cvd": 8.0, "fund": 0.0001},
 }
 
 
@@ -95,34 +102,36 @@ class LiveSyncWorker:
         self.poll_interval_sec = poll_interval_sec
         self.public_feed = public_feed or PublicMarketFeed()
         self.bars_by_symbol: dict[str, list[OHLCVBar]] = {
-            sym: generate_demo_bars(sym, n=80, interval_ms=3600_000) for sym in SUPPORTED_PAIRS
+            sym: generate_demo_bars(sym, n=80, interval_ms=3600_000) for sym in ALL_SUPPORTED_PAIRS
         }
         self.bars_4h_by_symbol: dict[str, list[OHLCVBar]] = {
-            sym: generate_demo_bars(sym, n=60, interval_ms=4 * 3600_000) for sym in SUPPORTED_PAIRS
+            sym: generate_demo_bars(sym, n=60, interval_ms=4 * 3600_000)
+            for sym in ALL_SUPPORTED_PAIRS
         }
         self.bars_15m_by_symbol: dict[str, list[OHLCVBar]] = {
-            sym: generate_demo_bars(sym, n=60, interval_ms=900_000) for sym in SUPPORTED_PAIRS
+            sym: generate_demo_bars(sym, n=60, interval_ms=900_000) for sym in ALL_SUPPORTED_PAIRS
         }
         self.bars_5m_by_symbol: dict[str, list[OHLCVBar]] = {
-            sym: generate_demo_bars(sym, n=60, interval_ms=300_000) for sym in SUPPORTED_PAIRS
+            sym: generate_demo_bars(sym, n=60, interval_ms=300_000) for sym in ALL_SUPPORTED_PAIRS
         }
         self.bars_1d_by_symbol: dict[str, list[OHLCVBar]] = {
-            sym: generate_demo_bars(sym, n=60, interval_ms=86_400_000) for sym in SUPPORTED_PAIRS
+            sym: generate_demo_bars(sym, n=60, interval_ms=86_400_000)
+            for sym in ALL_SUPPORTED_PAIRS
         }
         self.funding_by_symbol: dict[str, float] = {
-            sym: _PAIR_PROFILES[sym]["fund"] for sym in SUPPORTED_PAIRS
+            sym: _PAIR_PROFILES[sym]["fund"] for sym in ALL_SUPPORTED_PAIRS
         }
-        self.next_funding_ms_by_symbol: dict[str, int] = {sym: 0 for sym in SUPPORTED_PAIRS}
-        self.oi_delta_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
-        self.retail_long_by_symbol: dict[str, float] = {sym: 0.5 for sym in SUPPORTED_PAIRS}
-        self.bybit_mark_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
-        self.basis_pct_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
-        self.taker_buy_pct_by_symbol: dict[str, float] = {sym: 50.0 for sym in SUPPORTED_PAIRS}
+        self.next_funding_ms_by_symbol: dict[str, int] = {sym: 0 for sym in ALL_SUPPORTED_PAIRS}
+        self.oi_delta_by_symbol: dict[str, float] = {sym: 0.0 for sym in ALL_SUPPORTED_PAIRS}
+        self.retail_long_by_symbol: dict[str, float] = {sym: 0.5 for sym in ALL_SUPPORTED_PAIRS}
+        self.bybit_mark_by_symbol: dict[str, float] = {sym: 0.0 for sym in ALL_SUPPORTED_PAIRS}
+        self.basis_pct_by_symbol: dict[str, float] = {sym: 0.0 for sym in ALL_SUPPORTED_PAIRS}
+        self.taker_buy_pct_by_symbol: dict[str, float] = {sym: 50.0 for sym in ALL_SUPPORTED_PAIRS}
         self.imbalance_by_symbol: dict[str, float] = {
-            sym: _PAIR_PROFILES[sym]["imb"] for sym in SUPPORTED_PAIRS
+            sym: _PAIR_PROFILES[sym]["imb"] for sym in ALL_SUPPORTED_PAIRS
         }
         self.cvd_by_symbol: dict[str, float] = {
-            sym: _PAIR_PROFILES[sym]["cvd"] for sym in SUPPORTED_PAIRS
+            sym: _PAIR_PROFILES[sym]["cvd"] for sym in ALL_SUPPORTED_PAIRS
         }
         self.orderbook_by_symbol: dict[str, dict[str, Any]] = {}
         self.ticker_24h_by_symbol: dict[str, dict[str, float]] = {}
