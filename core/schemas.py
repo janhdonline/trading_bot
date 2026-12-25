@@ -34,6 +34,8 @@ class MarketSnapshot(BaseModel):
     funding_rate: float = 0.0
     oi_delta_pct: float = 0.0
     retail_long_ratio: float = Field(ge=0.0, le=1.0, default=0.5)
+    bybit_mark_price: float = 0.0
+    exchange_basis_pct: float = 0.0
     btc_macro_bias: Literal["BULLISH", "BEARISH", "NEUTRAL"] = "NEUTRAL"
     orderbook_imbalance: float = Field(ge=-1.0, le=1.0, default=0.0)
     cvd_delta: float = 0.0
@@ -84,6 +86,8 @@ class FactSheet(BaseModel):
     funding_rate: float = 0.0
     oi_delta_pct: float = 0.0
     retail_long_ratio: float = 0.5
+    bybit_mark_price: float = 0.0
+    exchange_basis_pct: float = 0.0
     btc_macro_bias: Literal["BULLISH", "BEARISH", "NEUTRAL"] = "NEUTRAL"
     orderbook_imbalance: float = 0.0
     cvd_delta: float = 0.0
@@ -103,10 +107,13 @@ class FactSheet(BaseModel):
     confluence_passed: bool = False
     confluence_reasons: list[str] = Field(default_factory=list)
     recommended_side: Literal["LONG", "SHORT", "NONE"] = "NONE"
-    setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
+    setup_grade: Literal["S+ ULTRA", "S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
     trigger_price: float | None = None
+    trigger_distance_pct: float | None = None
     trigger_plan: str = ""
+    pair_edge_tier: Literal["TIER_1", "CAUTION"] = "TIER_1"
     checklist_6pt: list[dict[str, Any]] = Field(default_factory=list)
+    checklist_8pt: list[dict[str, Any]] = Field(default_factory=list)
     atr_14: float = 0.0
     brier_score: float | None = None
 
@@ -136,10 +143,13 @@ class TradeDossier(BaseModel):
         "A+ BUY ZONE", "A+ SHORT ZONE", "WAIT — NO CLEAR EDGE", "TRAP — AVOID"
     ] = "WAIT — NO CLEAR EDGE"
     side: Literal["LONG", "SHORT", "NONE"] = "NONE"
-    setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
+    setup_grade: Literal["S+ ULTRA", "S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
     trigger_price: float | None = None
+    trigger_distance_pct: float | None = None
     trigger_plan: str = ""
+    pair_edge_tier: Literal["TIER_1", "CAUTION"] = "TIER_1"
     checklist_6pt: list[dict[str, Any]] = Field(default_factory=list)
+    checklist_8pt: list[dict[str, Any]] = Field(default_factory=list)
     empirical_edge: dict[str, Any] = Field(default_factory=dict)
     confidence: int = Field(ge=0, le=100, default=0)
     calibrated_confidence: float | None = None

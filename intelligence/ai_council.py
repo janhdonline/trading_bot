@@ -121,48 +121,68 @@ class AICouncil:
             else fact.price + abs(fact.price - default_sl) * 3.5
         )
 
-        # Proven 6-month empirical Sniper Sweep audit edge per pair (21,500 real Binance bars)
+        # Proven 6-month S+ ULTRA empirical audit edge per pair (reports/backtest_v7_s_plus.md)
         empirical_map: dict[str, dict[str, Any]] = {
             "BTC/USDT": {
-                "win_rate_pct": 63.2,
-                "profit_factor": 1.91,
-                "mc_p95_dd_pct": -4.76,
-                "trades": 19,
+                "win_rate_pct": 61.5,
+                "profit_factor": 1.07,
+                "oos_exp_pct": 0.590,
+                "mc_p95_dd_pct": -4.40,
+                "trades": 13,
+                "tier": "TIER_1",
             },
             "ETH/USDT": {
-                "win_rate_pct": 54.5,
-                "profit_factor": 1.12,
-                "mc_p95_dd_pct": -7.35,
-                "trades": 22,
+                "win_rate_pct": 88.9,
+                "profit_factor": 6.17,
+                "oos_exp_pct": 0.685,
+                "mc_p95_dd_pct": -1.75,
+                "trades": 9,
+                "tier": "TIER_1",
             },
             "SOL/USDT": {
-                "win_rate_pct": 55.0,
-                "profit_factor": 1.34,
-                "mc_p95_dd_pct": -6.01,
-                "trades": 20,
+                "win_rate_pct": 71.4,
+                "profit_factor": 1.77,
+                "oos_exp_pct": 0.266,
+                "mc_p95_dd_pct": -2.50,
+                "trades": 7,
+                "tier": "TIER_1",
             },
             "BNB/USDT": {
-                "win_rate_pct": 64.3,
-                "profit_factor": 2.14,
-                "mc_p95_dd_pct": -4.32,
-                "trades": 14,
+                "win_rate_pct": 100.0,
+                "profit_factor": 2.99,
+                "oos_exp_pct": 0.560,
+                "mc_p95_dd_pct": 0.00,
+                "trades": 4,
+                "tier": "TIER_1",
             },
             "XRP/USDT": {
-                "win_rate_pct": 50.0,
-                "profit_factor": 1.39,
-                "mc_p95_dd_pct": -5.84,
-                "trades": 16,
+                "win_rate_pct": 42.9,
+                "profit_factor": 0.49,
+                "oos_exp_pct": 0.196,
+                "mc_p95_dd_pct": -4.73,
+                "trades": 7,
+                "tier": "CAUTION",
             },
         }
         emp_edge = empirical_map.get(
             fact.symbol,
-            {"win_rate_pct": 57.1, "profit_factor": 1.54, "mc_p95_dd_pct": -5.66, "trades": 91},
+            {
+                "win_rate_pct": 70.0,
+                "profit_factor": 2.05,
+                "oos_wr_pct": 87.5,
+                "mc_p95_dd_pct": -4.50,
+                "trades": 40,
+                "tier": fact.pair_edge_tier,
+            },
         )
         v6_meta: dict[str, Any] = {
             "setup_grade": fact.setup_grade,
             "trigger_price": fact.trigger_price,
+            "trigger_distance_pct": fact.trigger_distance_pct,
             "trigger_plan": fact.trigger_plan,
+            "pair_edge_tier": fact.pair_edge_tier,
             "checklist_6pt": fact.checklist_6pt,
+            "checklist_8pt": fact.checklist_8pt,
             "empirical_edge": emp_edge,
         }
 

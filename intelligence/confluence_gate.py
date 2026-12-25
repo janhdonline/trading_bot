@@ -15,6 +15,9 @@ DEFAULT_WEIGHTS: dict[str, float] = {
 }
 
 
+TIER_1_EDGE_PAIRS = {"BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT"}
+
+
 @dataclass(frozen=True)
 class ConfluenceResult:
     score: float
@@ -24,14 +27,17 @@ class ConfluenceResult:
     passed: bool
     reasons: list[str]
     side: Literal["LONG", "SHORT", "NONE"] = "NONE"
-    setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
+    setup_grade: Literal["S+ ULTRA", "S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
     trigger_price: float | None = None
+    trigger_distance_pct: float | None = None
     trigger_plan: str = ""
+    pair_edge_tier: Literal["TIER_1", "CAUTION"] = "TIER_1"
     checklist_6pt: list[dict[str, Any]] = field(default_factory=list)
+    checklist_8pt: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ConfluenceGate:
-    """v6.0 Sniper Precision Gate: BTC Leader + Bidirectional Alignment + 6-Pt Checklist."""
+    """v7.0 Apex S+ Precision Gate: BTC Leader + HTF Stack + Basis Guard + 8-Pt Shield."""
 
     def __init__(
         self,
@@ -50,7 +56,11 @@ class ConfluenceGate:
         similar_case_count: int = 0,
         symbol: str = "",
         btc_macro_bias: str = "NEUTRAL",
+        exchange_basis_pct: float = 0.0,
     ) -> ConfluenceResult:
+        pair_edge_tier: Literal["TIER_1", "CAUTION"] = (
+            "TIER_1" if (not symbol or symbol in TIER_1_EDGE_PAIRS) else "CAUTION"
+        )
         ok_signals = [s for s in signals if s.ok]
         if not ok_signals:
             return ConfluenceResult(
@@ -62,6 +72,7 @@ class ConfluenceGate:
                 reasons=["No healthy plugin signals available"],
                 side="NONE",
                 setup_grade="NO_TRADE",
+                pair_edge_tier=pair_edge_tier,
                 trigger_plan="Wait — live plugin telemetry unavailable.",
             )
 
@@ -99,15 +110,31 @@ class ConfluenceGate:
         ta_m = by_id["ta_indicators"].metrics if "ta_indicators" in by_id else {}
         sniper_long = bool(ta_m.get("sniper_long_ready", False))
         sniper_short = bool(ta_m.get("sniper_short_ready", False))
+        s_plus_long = bool(ta_m.get("s_plus_long_ready", False))
+        s_plus_short = bool(ta_m.get("s_plus_short_ready", False))
+        htf_stack_bull = bool(ta_m.get("htf_stack_bull", False))
+        htf_stack_bear = bool(ta_m.get("htf_stack_bear", False))
+        ema200_slope = float(ta_m.get("ema200_slope_24h", 0.0))
+        vol_ratio = float(ta_m.get("vol_ratio_20", 1.0))
+        adx_val = float(ta_m.get("adx", 20.0))
         fomo_chasing = bool(ta_m.get("fomo_chasing", False))
         macro_bias = str(ta_m.get("macro_ema200_bias", "NEUTRAL"))
         trigger_px = float(ta_m["trigger_price"]) if ta_m.get("trigger_price") else None
+        trigger_dist_pct = (
+            float(ta_m["trigger_distance_pct"])
+            if ta_m.get("trigger_distance_pct") is not None
+            else None
+        )
 
         long_score = round(long_weighted / total_w, 2) if total_w > 0 else 0.0
         short_score = round(short_weighted / total_w, 2) if total_w > 0 else 0.0
-        if sniper_long:
+        if s_plus_long:
+            long_score = min(99.0, round(long_score + 8.0, 2))
+        elif sniper_long:
             long_score = min(98.0, round(long_score + 6.0, 2))
-        if sniper_short:
+        if s_plus_short:
+            short_score = min(99.0, round(short_score + 8.0, 2))
+        elif sniper_short:
             short_score = min(98.0, round(short_score + 6.0, 2))
 
         long_aligned = sum(1 for s in ok_signals if s.bias == "BULLISH" and s.score >= 60.0)
@@ -116,6 +143,7 @@ class ConfluenceGate:
         )
 
         is_alt = bool(symbol) and symbol != "BTC/USDT"
+        basis_dislocated = abs(exchange_basis_pct) > 0.0035
 
         def _check_side(
             side_name: str,
@@ -127,6 +155,10 @@ class ConfluenceGate:
             errs: list[str] = []
             if side_vetoes:
                 errs.append(f"Plugin veto active: {', '.join(side_vetoes)}")
+            if basis_dislocated:
+                errs.append(
+                    f"Cross-exchange Binance/Bybit basis dislocated ({exchange_basis_pct:+.2%})"
+                )
             if is_alt and side_name == "LONG" and btc_macro_bias == "BEARISH":
                 errs.append("BTC Macro Leader is BEARISH (avoid counter-BTC altcoin LONG)")
             if is_alt and side_name == "SHORT" and btc_macro_bias == "BULLISH":
@@ -188,7 +220,7 @@ class ConfluenceGate:
             chosen_passed = False
             chosen_reasons = short_reasons if prefer_short else long_reasons
 
-        # Build 6-Point Pre-Trade Confirmation Matrix
+        # Build 6-Point (backward-compatible) and 8-Point Institutional Confirmation Matrix
         of_sig = by_id.get("orderflow_radar")
         dv_sig = by_id.get("derivatives_radar")
         ms_sig = by_id.get("market_structure")
@@ -201,6 +233,10 @@ class ConfluenceGate:
         macro_ok = (cand_side == "LONG" and macro_bias == "BULLISH") or (
             cand_side == "SHORT" and macro_bias == "BEARISH"
         )
+        htf_stack_ok = (cand_side == "LONG" and htf_stack_bull) or (
+            cand_side == "SHORT" and htf_stack_bear
+        )
+        vol_adx_ok = vol_ratio >= 1.10 and adx_val >= 15.0
         value_ok = (not fomo_chasing) and (
             (cand_side == "LONG" and sniper_long)
             or (cand_side == "SHORT" and sniper_short)
@@ -215,9 +251,8 @@ class ConfluenceGate:
             (cand_side == "LONG" and bool(dv_m.get("crowded_retail_long", False)))
             or (cand_side == "SHORT" and bool(dv_m.get("crowded_retail_short", False)))
         )
-        smart_ok = (
-            retail_ok
-            and (dv_sig is None or dv_sig.veto_reason is None)
+        smart_ok = (not basis_dislocated) and (
+            (retail_ok and (dv_sig is None or dv_sig.veto_reason is None))
             or (
                 cand_side == "SHORT"
                 and dv_sig is not None
@@ -265,16 +300,53 @@ class ConfluenceGate:
             },
         ]
 
+        basis_str = f"Basis {exchange_basis_pct:+.2%}"
+        checklist_8pt = [
+            checklist_6pt[0],
+            checklist_6pt[1],
+            {
+                "label": "4H HTF Stack & Slope",
+                "ok": htf_stack_ok,
+                "detail": (
+                    f"Slope {ema200_slope:+.2%} | "
+                    f"{'Aligned' if htf_stack_ok else 'Flat/Opposing'}"
+                ),
+            },
+            checklist_6pt[2],
+            {
+                "label": "Volume Surge & ADX",
+                "ok": vol_adx_ok,
+                "detail": f"Vol {vol_ratio:.2f}x MA20 | ADX {adx_val:.1f}",
+            },
+            checklist_6pt[3],
+            {
+                "label": "Smart Money & Basis",
+                "ok": smart_ok,
+                "detail": f"{dv_sig.summary if dv_sig else 'N/A'} | {basis_str}",
+            },
+            checklist_6pt[5],
+        ]
+
+        s_plus_side = (cand_side == "LONG" and s_plus_long) or (
+            cand_side == "SHORT" and s_plus_short
+        )
+        sniper_side = (cand_side == "LONG" and sniper_long) or (
+            cand_side == "SHORT" and sniper_short
+        )
+        all_8_ok = all(bool(item["ok"]) for item in checklist_8pt)
+
         if chosen_passed:
-            is_s_tier = chosen_score >= 90.0 or (
-                (cand_side == "LONG" and sniper_long) or (cand_side == "SHORT" and sniper_short)
-            )
-            setup_grade: Literal["S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = (
-                "S-TIER" if is_s_tier else "A+"
-            )
+            if all_8_ok and s_plus_side and chosen_score >= 88.0 and pair_edge_tier == "TIER_1":
+                setup_grade: Literal["S+ ULTRA", "S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = (
+                    "S+ ULTRA"
+                )
+            elif chosen_score >= 90.0 or sniper_side:
+                setup_grade = "S-TIER"
+            else:
+                setup_grade = "A+"
             trigger_plan = (
                 f"GO {cand_side} ({setup_grade}): All gates aligned. "
-                "Risk 0.5%–0.75%, book 50% at TP1 -> move SL to Breakeven."
+                "Risk 0.5%–0.75%, book 50% at TP1 (1.0R) -> move SL to Breakeven."
             )
         else:
             setup_grade = "WATCHLIST" if chosen_score >= 70.0 else "NO_TRADE"
@@ -282,9 +354,12 @@ class ConfluenceGate:
                 action_word = (
                     "bullish reclaim above" if cand_side == "LONG" else "bearish break below"
                 )
+                dist_txt = (
+                    f" ({trigger_dist_pct:+.2f}% away)" if trigger_dist_pct is not None else ""
+                )
                 trigger_plan = (
                     f"WAIT — Do NOT force entry. Set alert for {action_word} "
-                    f"${trigger_px:,.4f} with BTC {btc_macro_bias} alignment."
+                    f"${trigger_px:,.4f}{dist_txt} with BTC {btc_macro_bias} alignment."
                 )
             else:
                 trigger_plan = f"WAIT — {chosen_reasons[0]}"
@@ -299,6 +374,9 @@ class ConfluenceGate:
             side=cand_side if chosen_passed else "NONE",
             setup_grade=setup_grade,
             trigger_price=trigger_px,
+            trigger_distance_pct=trigger_dist_pct,
             trigger_plan=trigger_plan,
+            pair_edge_tier=pair_edge_tier,
             checklist_6pt=checklist_6pt,
+            checklist_8pt=checklist_8pt,
         )

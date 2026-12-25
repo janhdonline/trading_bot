@@ -96,9 +96,10 @@ async def run_backtest(
     oos_split_ratio: float = 0.35,
     data_source: str = "live_bars",
     bidirectional: bool = True,
-    strategy: Literal["sniper_sweep", "trend_momentum"] = "trend_momentum",
+    strategy: Literal["s_plus_ultra", "sniper_sweep", "trend_momentum"] = "trend_momentum",
+    btc_bars: list[OHLCVBar] | None = None,
 ) -> dict[str, Any]:
-    """Bidirectional (LONG+SHORT) walk-forward backtest (Sniper Sweep v6.0 + Trend v5.0)."""
+    """Bidirectional walk-forward backtest (S+ ULTRA v7.0, Sniper v6.0, Trend v5.0)."""
     if len(bars) < 40:
         empty = compute_performance_report([])
         return {
@@ -130,18 +131,32 @@ async def run_backtest(
     df = pd.DataFrame([b.model_dump() for b in bars])
     ema20_s = ta.ema(df["close"], length=20)
     ema50_s = ta.ema(df["close"], length=50) if len(df) >= 50 else ema20_s
+    ema80_s = ta.ema(df["close"], length=80) if len(df) >= 80 else ema50_s
     ema200_s = ta.ema(df["close"], length=200) if len(df) >= 200 else ema50_s
     rsi_s = ta.rsi(df["close"], length=14)
     atr_s = ta.atr(df["high"], df["low"], df["close"], length=14)
     adx_df = ta.adx(df["high"], df["low"], df["close"], length=14)
     htf_ma_s = df["close"].rolling(window=48, min_periods=20).mean()
+    vol_ma20_s = df["volume"].rolling(window=20, min_periods=5).mean()
+
+    btc_bull_map: dict[int, bool] = {}
+    if btc_bars and len(btc_bars) >= 200 and symbol != "BTC/USDT":
+        bdf = pd.DataFrame([b.model_dump() for b in btc_bars])
+        b_e200 = ta.ema(bdf["close"], length=200)
+        for idx_b, ts_b in enumerate(bdf["timestamp"]):
+            if pd.notna(b_e200.iloc[idx_b]):
+                btc_bull_map[int(ts_b)] = float(bdf["close"].iloc[idx_b]) > float(
+                    b_e200.iloc[idx_b]
+                )
 
     closes = df["close"].tolist()
     highs = df["high"].tolist()
     lows = df["low"].tolist()
     opens = df["open"].tolist()
+    vols = df["volume"].tolist()
     ema20_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema20_s)]
     ema50_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema50_s)]
+    ema80_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema80_s)]
     ema200_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema200_s)]
     rsi_arr = [float(v) if pd.notna(v) else 50.0 for v in rsi_s]
     atr_arr = [
@@ -153,6 +168,10 @@ async def run_backtest(
         for idx in range(len(bars))
     ]
     htf_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(htf_ma_s)]
+    vol_ma_arr = [
+        float(v) if pd.notna(v) and float(v) > 0 else max(vols[idx], 1.0)
+        for idx, v in enumerate(vol_ma20_s)
+    ]
 
     risk_engine = RiskEngine()
     split_idx = max(35, int(len(bars) * (1.0 - oos_split_ratio)))
@@ -162,7 +181,7 @@ async def run_backtest(
     short_returns: list[float] = []
     trades: list[dict[str, Any]] = []
     cur_equity = float(equity_usd)
-    start_bar = 205 if (strategy == "sniper_sweep" and len(bars) > 250) else 30
+    start_bar = 210 if (strategy in ("s_plus_ultra", "sniper_sweep") and len(bars) > 250) else 30
     equity_curve: list[dict[str, float]] = [
         {"time": int(bars[start_bar].timestamp // 1000), "value": round(cur_equity, 2)}
     ]
@@ -174,15 +193,49 @@ async def run_backtest(
         open_px = opens[i]
         ema20 = ema20_arr[i]
         ema50 = ema50_arr[i]
+        ema80 = ema80_arr[i]
         ema200 = ema200_arr[i]
+        ema200_prev = ema200_arr[max(0, i - 24)]
+        ema200_slope = (ema200 - ema200_prev) / max(ema200_prev, 1e-6)
         rsi = rsi_arr[i]
         prev_rsi = rsi_arr[i - 1]
         atr = max(atr_arr[i], close * 0.004)
         adx = adx_arr[i]
         htf_ma = htf_arr[i]
+        vol_ratio = vols[i] / max(vol_ma_arr[i], 1e-6)
+        btc_is_bull = btc_bull_map.get(int(cur.timestamp))
 
         signal_side: Literal["LONG", "SHORT"] | None = None
-        if strategy == "sniper_sweep":
+        if strategy == "s_plus_ultra":
+            # v7.0 S+ ULTRA: HTF EMA80/200 Stack + 24h Slope + Panic RSI + Vol Surge + BTC Align
+            btc_long_ok = btc_is_bull is None or btc_is_bull is True
+            btc_short_ok = btc_is_bull is None or btc_is_bull is False
+            if (
+                close > ema200
+                and ema80 > ema200
+                and ema200_slope > 0.0
+                and prev_rsi < 36.0
+                and close > open_px
+                and close > opens[i - 1]
+                and vol_ratio >= 1.10
+                and adx >= 15.0
+                and btc_long_ok
+            ):
+                signal_side = "LONG"
+            elif (
+                bidirectional
+                and close < ema200
+                and ema80 < ema200
+                and ema200_slope < 0.0
+                and prev_rsi > 64.0
+                and close < open_px
+                and close < opens[i - 1]
+                and vol_ratio >= 1.10
+                and adx >= 15.0
+                and btc_short_ok
+            ):
+                signal_side = "SHORT"
+        elif strategy == "sniper_sweep":
             # v6.0 Sniper Liquidity-Sweep Pullback: Macro EMA200 + Panic RSI Sweep + Engulfing Close
             if close > ema200 and prev_rsi < 36.0 and close > open_px and close > highs[i - 1]:
                 signal_side = "LONG"
@@ -223,7 +276,18 @@ async def run_backtest(
 
         if signal_side is not None:
             is_short = signal_side == "SHORT"
-            if strategy == "sniper_sweep":
+            if strategy == "s_plus_ultra":
+                risk_dist = max(2.4 * atr, close * 0.008)
+                if is_short:
+                    sl = close + risk_dist
+                    tp1 = max(close * 0.1, close - 1.0 * risk_dist)
+                    tp2 = max(close * 0.1, close - 2.5 * risk_dist)
+                else:
+                    sl = close - risk_dist
+                    tp1 = close + 1.0 * risk_dist
+                    tp2 = close + 2.5 * risk_dist
+                risk_tp_check = tp2  # 2.5R runner satisfies RiskEngine >= 2.0R
+            elif strategy == "sniper_sweep":
                 risk_dist = max(2.2 * atr, close * 0.005)
                 if is_short:
                     sl = close + risk_dist
@@ -267,7 +331,10 @@ async def run_backtest(
             )
             if verdict.approved:
                 entry_fill = close * (1.0 - slippage_pct if is_short else 1.0 + slippage_pct)
-                hold_lim = max(max_hold_bars, 60 if strategy == "sniper_sweep" else 48)
+                hold_lim = max(
+                    max_hold_bars,
+                    60 if strategy in ("s_plus_ultra", "sniper_sweep") else 48,
+                )
                 exit_idx = min(i + hold_lim, len(bars) - 1)
                 exit_fill = bars[exit_idx].close
                 exit_reason = "TIME_EXIT"

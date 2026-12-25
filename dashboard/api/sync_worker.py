@@ -126,6 +126,8 @@ class LiveSyncWorker:
         }
         self.oi_delta_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
         self.retail_long_by_symbol: dict[str, float] = {sym: 0.5 for sym in SUPPORTED_PAIRS}
+        self.bybit_mark_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
+        self.basis_pct_by_symbol: dict[str, float] = {sym: 0.0 for sym in SUPPORTED_PAIRS}
         self.imbalance_by_symbol: dict[str, float] = {
             sym: _PAIR_PROFILES[sym]["imb"] for sym in SUPPORTED_PAIRS
         }
@@ -257,6 +259,8 @@ class LiveSyncWorker:
             funding_rate=self.funding_by_symbol.get(symbol, 0.0001),
             oi_delta_pct=self.oi_delta_by_symbol.get(symbol, 0.0),
             retail_long_ratio=self.retail_long_by_symbol.get(symbol, 0.5),
+            bybit_mark_price=self.bybit_mark_by_symbol.get(symbol, 0.0),
+            exchange_basis_pct=self.basis_pct_by_symbol.get(symbol, 0.0),
             btc_macro_bias=btc_bias,  # type: ignore[arg-type]
             orderbook_imbalance=self.imbalance_by_symbol.get(symbol, 0.0),
             cvd_delta=self.cvd_by_symbol.get(symbol, 0.0),
@@ -282,6 +286,8 @@ class LiveSyncWorker:
                 self.funding_by_symbol[symbol] = snap.funding_rate
                 self.oi_delta_by_symbol[symbol] = snap.oi_delta_pct
                 self.retail_long_by_symbol[symbol] = snap.retail_long_ratio
+                self.bybit_mark_by_symbol[symbol] = snap.bybit_mark_price
+                self.basis_pct_by_symbol[symbol] = snap.exchange_basis_pct
                 self.imbalance_by_symbol[symbol] = snap.orderbook_imbalance
                 self.cvd_by_symbol[symbol] = snap.cvd_delta
                 self.orderbook_by_symbol[symbol] = bundle["orderbook_levels"]

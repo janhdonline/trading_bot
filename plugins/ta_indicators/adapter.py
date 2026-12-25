@@ -40,6 +40,7 @@ class TAIndicatorsPlugin(BasePlugin):
         df = pd.DataFrame([b.model_dump() for b in bars])
         df["ema20"] = ta.ema(df["close"], length=20)
         df["ema50"] = ta.ema(df["close"], length=50) if len(df) >= 50 else df["ema20"]
+        df["ema80"] = ta.ema(df["close"], length=80) if len(df) >= 80 else df["ema50"]
         df["ema200"] = ta.ema(df["close"], length=200) if len(df) >= 200 else df["ema50"]
         df["rsi"] = ta.rsi(df["close"], length=14)
         df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=14)
@@ -51,6 +52,7 @@ class TAIndicatorsPlugin(BasePlugin):
         open_px = float(last["open"])
         ema20 = float(last["ema20"]) if pd.notna(last["ema20"]) else close
         ema50 = float(last["ema50"]) if pd.notna(last["ema50"]) else close
+        ema80 = float(last["ema80"]) if pd.notna(last["ema80"]) else ema50
         ema200 = float(last["ema200"]) if pd.notna(last["ema200"]) else ema50
         rsi = float(last["rsi"]) if pd.notna(last["rsi"]) else 50.0
         prev_rsi = float(prev["rsi"]) if pd.notna(prev["rsi"]) else 50.0
@@ -63,11 +65,25 @@ class TAIndicatorsPlugin(BasePlugin):
             else 20.0
         )
 
+        # v7.0 S+ ULTRA Plateau Filters: 4H HTF Stack (EMA80/200), 24h Slope & Volume Surge
+        vol_ma20 = float(df["volume"].iloc[-20:].mean()) if len(df) >= 20 else float(last["volume"])
+        vol_ratio_20 = round(float(last["volume"]) / max(vol_ma20, 1e-6), 2)
+        volume_surge_ok = vol_ratio_20 >= 1.10
+        lookback = min(24, len(df) - 1)
+        ema200_prev = (
+            float(df["ema200"].iloc[-1 - lookback])
+            if pd.notna(df["ema200"].iloc[-1 - lookback])
+            else ema200
+        )
+        ema200_slope_24h = round((ema200 - ema200_prev) / max(ema200_prev, 1e-6), 6)
+        htf_stack_bull = ema80 > ema200 and ema200_slope_24h > 0.0
+        htf_stack_bear = ema80 < ema200 and ema200_slope_24h < 0.0
+
         tp = (df["high"] + df["low"] + df["close"]) / 3.0
         vol_sum = float(df["volume"].sum()) or 1.0
         vwap = float((tp * df["volume"]).sum() / vol_sum)
 
-        # v6.0 Sniper Liquidity-Sweep Pullback + FOMO-Chase Guard
+        # v6.0/v7.0 Sniper Liquidity-Sweep Pullback + FOMO-Chase Guard
         dist_ema20_atr = round(abs(close - ema20) / max(atr, 1e-6), 2)
         fomo_chasing = dist_ema20_atr > 2.0
         macro_ema200_bias = (
@@ -85,6 +101,10 @@ class TAIndicatorsPlugin(BasePlugin):
             and close < open_px
             and close < float(prev["low"])
         )
+        s_plus_long_ready = sniper_long_ready and htf_stack_bull and volume_surge_ok and adx >= 15.0
+        s_plus_short_ready = (
+            sniper_short_ready and htf_stack_bear and volume_surge_ok and adx >= 15.0
+        )
         if macro_ema200_bias == "BULLISH":
             trigger_price = round(
                 float(prev["high"]) if recent_rsi_min < 40.0 else min(ema20, close * 0.992), 4
@@ -95,6 +115,7 @@ class TAIndicatorsPlugin(BasePlugin):
             )
         else:
             trigger_price = round(ema20, 4)
+        trigger_distance_pct = round(((trigger_price - close) / max(close, 1e-6)) * 100.0, 2)
 
         bias_1h = (
             "BULLISH"
@@ -129,7 +150,11 @@ class TAIndicatorsPlugin(BasePlugin):
             score += 10.0
         elif mtf_alignment == "COUNTER_TREND":
             score -= 20.0
-        if sniper_long_ready:
+        if s_plus_long_ready:
+            score = max(score, 92.0)
+        elif s_plus_short_ready:
+            score = min(score, 8.0)
+        elif sniper_long_ready:
             score = max(score, 88.0)
         elif sniper_short_ready:
             score = min(score, 12.0)
@@ -137,9 +162,17 @@ class TAIndicatorsPlugin(BasePlugin):
         score = max(0.0, min(100.0, round(score, 2)))
         bias = "BULLISH" if score >= 60 else ("BEARISH" if score <= 40 else "NEUTRAL")
         sweep_tag = (
-            " | SNIPER_LONG_SWEEP"
-            if sniper_long_ready
-            else (" | SNIPER_SHORT_SWEEP" if sniper_short_ready else "")
+            " | S+_ULTRA_LONG"
+            if s_plus_long_ready
+            else (
+                " | S+_ULTRA_SHORT"
+                if s_plus_short_ready
+                else (
+                    " | SNIPER_LONG_SWEEP"
+                    if sniper_long_ready
+                    else (" | SNIPER_SHORT_SWEEP" if sniper_short_ready else "")
+                )
+            )
         )
         return PluginSignal(
             module_id=self.module_id,
@@ -148,12 +181,18 @@ class TAIndicatorsPlugin(BasePlugin):
             confidence=min(1.0, round(adx / 40.0, 2)),
             summary=(
                 f"MTF={mtf_alignment} (4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}), "
-                f"RSI={rsi:.1f}, ADX={adx:.1f}{sweep_tag}"
+                f"RSI={rsi:.1f}, ADX={adx:.1f}, Vol={vol_ratio_20:.2f}x{sweep_tag}"
             ),
             metrics={
                 "ema20": round(ema20, 4),
                 "ema50": round(ema50, 4),
+                "ema80": round(ema80, 4),
                 "ema200": round(ema200, 4),
+                "ema200_slope_24h": ema200_slope_24h,
+                "htf_stack_bull": htf_stack_bull,
+                "htf_stack_bear": htf_stack_bear,
+                "vol_ratio_20": vol_ratio_20,
+                "volume_surge_ok": volume_surge_ok,
                 "rsi": round(rsi, 2),
                 "atr": round(atr, 4),
                 "adx": round(adx, 2),
@@ -163,7 +202,10 @@ class TAIndicatorsPlugin(BasePlugin):
                 "macro_ema200_bias": macro_ema200_bias,
                 "sniper_long_ready": sniper_long_ready,
                 "sniper_short_ready": sniper_short_ready,
+                "s_plus_long_ready": s_plus_long_ready,
+                "s_plus_short_ready": s_plus_short_ready,
                 "trigger_price": trigger_price,
+                "trigger_distance_pct": trigger_distance_pct,
                 "bias_4h": bias_4h,
                 "bias_1h": bias_1h,
                 "bias_15m": bias_15m,

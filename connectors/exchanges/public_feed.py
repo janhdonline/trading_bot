@@ -153,11 +153,12 @@ class PublicMarketFeed:
                     cvd_delta += -qty if is_seller_taker else qty
                 cvd_delta = round(cvd_delta, 4)
 
-        # Real Perpetual Funding Rate, 1h OI Delta & Retail Long/Short Ratio from Bybit Public V5
+        # Real Perpetual Funding Rate, Mark Price, 1h OI Delta & Retail Ratio (Bybit V5)
         funding_rate = 0.0
         oi_value = 0.0
         oi_delta_pct = 0.0
         retail_long_ratio = 0.5
+        bybit_mark_price = 0.0
         try:
             async with httpx.AsyncClient(
                 base_url=self.bybit_base, timeout=5.0, transport=self.transport
@@ -170,6 +171,9 @@ class PublicMarketFeed:
                     if items:
                         funding_rate = float(items[0].get("fundingRate") or 0.0)
                         oi_value = float(items[0].get("openInterestValue") or 0.0)
+                        bybit_mark_price = float(
+                            items[0].get("markPrice") or items[0].get("lastPrice") or 0.0
+                        )
 
                 roi = await by_client.get(
                     "/v5/market/open-interest",
@@ -202,6 +206,11 @@ class PublicMarketFeed:
             pass
 
         last_price = bars_1h[-1].close
+        exchange_basis_pct = (
+            round((bybit_mark_price - last_price) / last_price, 6)
+            if bybit_mark_price > 0 and last_price > 0
+            else 0.0
+        )
         spread_pct = abs(ask - bid) / last_price if last_price > 0 else 0.0
         tot_depth = bid_depth_usd + ask_depth_usd
         snap = MarketSnapshot(
@@ -214,6 +223,8 @@ class PublicMarketFeed:
             funding_rate=funding_rate,
             oi_delta_pct=oi_delta_pct,
             retail_long_ratio=retail_long_ratio,
+            bybit_mark_price=bybit_mark_price,
+            exchange_basis_pct=exchange_basis_pct,
             orderbook_imbalance=max(-1.0, min(1.0, imbalance)),
             cvd_delta=cvd_delta,
             bid_depth_usd=round(bid_depth_usd, 2),
@@ -234,6 +245,8 @@ class PublicMarketFeed:
             "open_interest_usd": oi_value,
             "oi_delta_pct": oi_delta_pct,
             "retail_long_ratio": retail_long_ratio,
+            "bybit_mark_price": bybit_mark_price,
+            "exchange_basis_pct": exchange_basis_pct,
             "source": "live_binance_bybit_public",
         }
         self._cache[symbol] = (now, bundle)

@@ -103,7 +103,7 @@ class BacktestRequest(BaseModel):
     use_real_history: bool = False
     total_bars: int = Field(ge=60, le=4300, default=1500)
     bidirectional: bool = True
-    strategy: Literal["sniper_sweep", "trend_momentum"] = "sniper_sweep"
+    strategy: Literal["s_plus_ultra", "sniper_sweep", "trend_momentum"] = "s_plus_ultra"
 
 
 def create_app(
@@ -341,10 +341,11 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "ok": True,
-            "version": "6.0.0",
+            "version": "7.0.0",
             "mode": "demo_only",
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
+            "cloud_memory_enabled": firestore_sync.enabled,
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -372,6 +373,8 @@ def create_app(
             "mtf_alignment": fact.mtf_alignment,
             "recommended_side": fact.recommended_side,
             "setup_grade": fact.setup_grade,
+            "pair_edge_tier": fact.pair_edge_tier,
+            "trigger_distance_pct": fact.trigger_distance_pct,
             "regime": fact.regime,
             "rr_ratio": fact.rr_ratio,
             "passed": fact.confluence_passed,
@@ -385,7 +388,7 @@ def create_app(
     ) -> dict[str, Any]:
         confluence_gate.weights = registry.get_weights() or confluence_gate.weights
         results = list(await asyncio.gather(*[_scan_single_pair(s) for s in SUPPORTED_PAIRS]))
-        results.sort(key=lambda r: r["confluence_score"], reverse=True)
+        results.sort(key=lambda r: (r["passed"], r["confluence_score"]), reverse=True)
         state["scanner"] = results
         return {"scanner": results, "scanned_count": len(results)}
 
@@ -421,6 +424,8 @@ def create_app(
                     "mtf_alignment": "NEUTRAL",
                     "recommended_side": "NONE",
                     "setup_grade": "NO_TRADE",
+                    "pair_edge_tier": "CAUTION" if s == "XRP/USDT" else "TIER_1",
+                    "trigger_distance_pct": None,
                     "regime": "RANGE",
                     "rr_ratio": 0.0,
                     "passed": False,
@@ -429,14 +434,60 @@ def create_app(
                 for s in SUPPORTED_PAIRS
             ]
 
+        scan_rows = state["scanner"]
+        s_plus_rows = [r for r in scan_rows if r.get("setup_grade") == "S+ ULTRA"]
+        actionable_rows = [r for r in scan_rows if r.get("passed")]
+        watch_rows = [r for r in scan_rows if r.get("setup_grade") == "WATCHLIST"]
+        top_row = scan_rows[0] if scan_rows else None
+        if s_plus_rows:
+            best = s_plus_rows[0]
+            exec_stance = "EXECUTE_S_PLUS"
+            exec_headline = (
+                f"S+ ULTRA {best['recommended_side']} ACTIVE — {best['symbol']} "
+                f"({best['confluence_score']:.0f}/100)"
+            )
+        elif actionable_rows:
+            best = actionable_rows[0]
+            exec_stance = "EXECUTE_A_PLUS"
+            exec_headline = (
+                f"{best['setup_grade']} {best['recommended_side']} READY — {best['symbol']} "
+                f"({best['confluence_score']:.0f}/100)"
+            )
+        elif watch_rows:
+            best = watch_rows[0]
+            exec_stance = "WATCHLIST"
+            exec_headline = (
+                f"WAIT — {len(watch_rows)} Watchlist Pair(s) "
+                f"(Closest: {best['symbol']} {best['confluence_score']:.0f}/100)"
+            )
+        else:
+            top_hint = (
+                f" | Top: {top_row['symbol']} ({top_row['confluence_score']:.0f}/100)"
+                if top_row and top_row.get("confluence_score", 0) > 0
+                else " — Tap Scan All 5 Pairs for live grading"
+            )
+            exec_stance = "CASH"
+            exec_headline = f"STAY IN CASH — 0 S+ ULTRA Setups Active{top_hint}"
+
         return {
-            "version": "6.0.0",
+            "version": "7.0.0",
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": sync_worker.get_24h_change_pct(sym),
             "btc_macro_bias": sync_worker.get_btc_macro_bias(),
             "oi_delta_pct": sync_worker.oi_delta_by_symbol.get(sym, 0.0),
             "retail_long_ratio": sync_worker.retail_long_by_symbol.get(sym, 0.5),
+            "bybit_mark_price": sync_worker.bybit_mark_by_symbol.get(sym, 0.0),
+            "exchange_basis_pct": sync_worker.basis_pct_by_symbol.get(sym, 0.0),
+            "pair_edge_tier": "CAUTION" if sym == "XRP/USDT" else "TIER_1",
+            "cloud_memory_enabled": firestore_sync.enabled,
+            "executive_summary": {
+                "stance": exec_stance,
+                "headline": exec_headline,
+                "s_plus_count": len(s_plus_rows),
+                "actionable_count": len(actionable_rows),
+                "watchlist_count": len(watch_rows),
+            },
             "equity_usd": state["equity_usd"],
             "risk_pct": state["risk_pct"],
             "account": paper_broker.account_summary(prices),
@@ -601,6 +652,12 @@ def create_app(
             "total_plugins": fact.total_plugins,
             "mtf_alignment": fact.mtf_alignment,
             "recommended_side": fact.recommended_side,
+            "setup_grade": fact.setup_grade,
+            "trigger_price": fact.trigger_price,
+            "trigger_distance_pct": fact.trigger_distance_pct,
+            "trigger_plan": fact.trigger_plan,
+            "pair_edge_tier": fact.pair_edge_tier,
+            "checklist_8pt": fact.checklist_8pt,
             "passed": fact.confluence_passed,
             "reasons": fact.confluence_reasons,
         }
@@ -915,7 +972,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v6.0 Sniper Test Alert (Demo Only)"
+            "ApexQuantLab v7.0 S+ ULTRA Test Alert (Demo Only)"
         )
 
     @app.post("/api/telegram/webhook")
@@ -932,6 +989,7 @@ def create_app(
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in SUPPORTED_PAIRS else state["symbol"]
         bars = sync_worker.bars_by_symbol[sym]
+        btc_bars = sync_worker.bars_by_symbol.get("BTC/USDT")
         source = sync_worker.sync_source
         if req.use_real_history:
             try:
@@ -941,6 +999,12 @@ def create_app(
                 if len(hist_bars) >= 60:
                     bars = hist_bars
                     source = hist_src
+                if req.strategy == "s_plus_ultra" and sym != "BTC/USDT":
+                    btc_hist, _ = await fetch_or_load_real_history(
+                        "BTC/USDT", interval="1h", total_bars=req.total_bars
+                    )
+                    if len(btc_hist) >= 200:
+                        btc_bars = btc_hist
             except Exception:
                 pass
         return await run_backtest(
@@ -950,6 +1014,7 @@ def create_app(
             data_source=source,
             bidirectional=req.bidirectional,
             strategy=req.strategy,
+            btc_bars=btc_bars if req.strategy == "s_plus_ultra" else None,
         )
 
     @app.post("/api/backup")

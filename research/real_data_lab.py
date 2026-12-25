@@ -59,13 +59,24 @@ async def fetch_or_load_real_history(
 async def run_real_data_audit(
     symbols: list[str] | None = None,
     total_bars: int = 4300,
-    report_path: Path = Path("reports/backtest_v6_sniper.md"),
+    report_path: Path = Path("reports/backtest_v7_s_plus.md"),
 ) -> list[dict[str, Any]]:
     pairs = symbols or DEFAULT_SYMBOLS
-    sniper_results: list[dict[str, Any]] = []
+    btc_bars, _ = await fetch_or_load_real_history("BTC/USDT", interval="1h", total_bars=total_bars)
+    s7_results: list[dict[str, Any]] = []
+    s6_results: list[dict[str, Any]] = []
     v5_results: list[dict[str, Any]] = []
     for sym in pairs:
         bars, src = await fetch_or_load_real_history(sym, interval="1h", total_bars=total_bars)
+        s7 = await run_backtest(
+            sym,
+            bars,
+            equity_usd=10000.0,
+            data_source=src,
+            bidirectional=True,
+            strategy="s_plus_ultra",
+            btc_bars=btc_bars,
+        )
         s6 = await run_backtest(
             sym,
             bars,
@@ -82,49 +93,57 @@ async def run_real_data_audit(
             bidirectional=True,
             strategy="trend_momentum",
         )
-        sniper_results.append(s6)
+        s7_results.append(s7)
+        s6_results.append(s6)
         v5_results.append(v5)
 
     lines = [
-        "# Honest 6-Month Sniper Precision Audit (`v6.0 Sniper Sweep` vs `v5.0 Trend Momentum`)",
+        "# Honest 6-Month `S+ ULTRA` Audit (`v7.0` vs `v6.0 Sniper` vs `v5.0 Trend`)",
         "",
         f"- **Generated (UTC):** `{datetime.now(timezone.utc).isoformat()}`",
         f"- **Data Source:** Real hourly OHLCV from `data-api.binance.vision` "
-        f"(~{total_bars}h / pair)",
-        "- **v6.0 Sniper Execution Model:** Zero-lookahead Macro `EMA200` + RSI Panic Pullback "
-        "Sweep (`<36` / `>64`) + Engulfing Reversal Close, `2.2*ATR14` stop, `TP1 1.5R` "
-        "(50% + Breakeven), `TP2 2.5R` runner, `0.06%/side` taker fees, `0.03%` slippage, "
-        "`0.75%` risk sizing via `core/risk_engine.py`",
+        f"(~{total_bars}h / pair, 21,500 total candles)",
+        "- **v7.0 `S+ ULTRA` Model:** Zero-lookahead BTC Macro-Leader Align + 4H HTF Stack "
+        "(`EMA80`/`EMA200`) + 24h `EMA200` Slope + Panic RSI (`<36`/`>64`) + Engulfing Close "
+        "+ Volume Surge (`>=1.10x MA20`) + `ADX >= 15`, `2.4*ATR14` stop, `TP1 1.0R` "
+        "(50% -> Breakeven), `TP2 2.5R`, `0.06%/side` fee + `0.03%` slippage",
         "- **Monte Carlo:** 500 bootstrap resamples for 95th-percentile Max Drawdown",
         "",
-        "## v6.0 Sniper Sweep (`LONG` + `SHORT`) vs v5.0 Summary",
+        "## v7.0 `S+ ULTRA` (`LONG` + `SHORT`) Comparison Table",
         "",
-        "| Pair | Bars | Sniper Trades (OOS) | Win Rate | Profit Factor | OOS Exp % | "
-        "MC P95 DD % | v6.0 Sniper Equity | v5.0 Trend Equity |",
+        "| Pair | Trades (OOS) | Win Rate | Profit Factor | OOS Exp % | MC P95 DD % | "
+        "v7.0 S+ Equity | v6.0 Sniper Eq | v5.0 Trend Eq |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for r, prev in zip(sniper_results, v5_results, strict=True):
-        wr = r["metrics"]["win_rate_pct"]
+    for r7, r6, r5 in zip(s7_results, s6_results, v5_results, strict=True):
+        wr = r7["metrics"]["win_rate_pct"]
         lines.append(
-            f"| {r['symbol']} | {r['bars_tested']} | "
-            f"{r['trades_simulated']} ({r['oos_trades']}) | {wr:.1f}% | "
-            f"{r['profit_factor']:.2f} | {r['oos_expectancy_pct']:+.3f}% | "
-            f"{r['monte_carlo_p95_dd_pct']:.2f}% | "
-            f"${r['ending_equity_usd']:,.2f} | ${prev['ending_equity_usd']:,.2f} |"
+            f"| {r7['symbol']} | {r7['trades_simulated']} ({r7['oos_trades']}) | {wr:.1f}% | "
+            f"{r7['profit_factor']:.2f} | {r7['oos_expectancy_pct']:+.3f}% | "
+            f"{r7['monte_carlo_p95_dd_pct']:.2f}% | "
+            f"${r7['ending_equity_usd']:,.2f} | ${r6['ending_equity_usd']:,.2f} | "
+            f"${r5['ending_equity_usd']:,.2f} |"
         )
     lines.extend(
         [
             "",
-            "> **Honest Interpretation:** These numbers are unedited 6-month real Binance "
-            "historical results across both bull and bear regimes with realistic taker fees "
-            "and slippage. Past performance never guarantees future live returns.",
+            "> **Honest Interpretation:** Unedited 6-month real Binance historical results across "
+            "bull and bear regimes with realistic taker fees and slippage. `BTC/ETH/SOL/BNB` are "
+            "`TIER_1` edge pairs; `XRP` carries an explicit `CAUTION` badge in the terminal.",
             "",
         ]
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text("\n".join(lines), encoding="utf-8")
-    return sniper_results
+    return s7_results
 
 
 if __name__ == "__main__":
-    asyncio.run(run_real_data_audit())
+    results = asyncio.run(run_real_data_audit())
+    for item in results:
+        print(
+            f"{item['symbol']}: trades={item['trades_simulated']} (OOS={item['oos_trades']}) "
+            f"WR={item['metrics']['win_rate_pct']}% PF={item['profit_factor']} "
+            f"OOS_Exp={item['oos_expectancy_pct']}% MC_P95_DD={item['monte_carlo_p95_dd_pct']}% "
+            f"Eq=${item['ending_equity_usd']}"
+        )
