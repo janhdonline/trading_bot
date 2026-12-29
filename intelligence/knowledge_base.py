@@ -38,29 +38,104 @@ class KnowledgeBase:
         except Exception:
             pass
 
+    def get_system_state(self, key: str) -> str | None:
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM system_state WHERE key = ?", (key,)
+            ).fetchone()
+        return str(row["value"]) if row and row["value"] is not None else None
+
+    def set_system_state(self, key: str, value: str) -> None:
+        now_iso = utc_now().isoformat()
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO system_state (key, value, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (key, str(value), now_iso),
+            )
+        self._sync_doc(
+            "system_state", key, {"key": key, "value": str(value), "updated_at": now_iso}
+        )
+
+    @staticmethod
+    def _infer_row_direction(
+        side: str | None,
+        verdict: str | None,
+        entry_price: float,
+        stop_loss: float,
+        take_profit_1: float,
+    ) -> float | None:
+        s = str(side or "").upper()
+        if s == "SHORT":
+            return -1.0
+        if s == "LONG":
+            return 1.0
+        v = str(verdict or "").upper()
+        if "SHORT" in v:
+            return -1.0
+        if "BUY" in v:
+            return 1.0
+        if stop_loss > entry_price > 0:
+            return -1.0
+        if (take_profit_1 > entry_price > 0) or (0 < stop_loss < entry_price):
+            return 1.0
+        return None
+
     def record_decision(
         self,
         dossier: TradeDossier,
         regime: str,
-        status: str,  # APPROVED_DEMO | REJECTED_SHADOW
+        status: str,  # APPROVED_DEMO | REJECTED_SHADOW | GEMINI_REVIEWED
+        plugin_signals: list[Any] | None = None,
     ) -> str:
         pos_usd = dossier.risk_verdict.position_size_usd if dossier.risk_verdict else 0.0
         risk_usd = dossier.risk_verdict.risk_amount_usd if dossier.risk_verdict else 0.0
         created_at = utc_now().isoformat()
+        if status == "GEMINI_REVIEWED":
+            recorded_side = "NONE"
+        elif dossier.side in ("LONG", "SHORT"):
+            recorded_side = dossier.side
+        elif dossier.stop_loss > dossier.entry_price > 0:
+            recorded_side = "SHORT"
+        elif 0 < dossier.stop_loss < dossier.entry_price:
+            recorded_side = "LONG"
+        else:
+            recorded_side = "NONE"
+
+        votes_dict: dict[str, dict[str, Any]] = {}
+        if plugin_signals:
+            for sig in plugin_signals:
+                if getattr(sig, "ok", True):
+                    votes_dict[str(sig.module_id)] = {
+                        "score": round(float(sig.score), 1),
+                        "bias": str(sig.bias),
+                    }
+        elif dossier.score_bars:
+            for k, val in dossier.score_bars.items():
+                sc = float(val)
+                votes_dict[str(k)] = {
+                    "score": round(sc, 1),
+                    "bias": "BULLISH" if sc >= 60.0 else ("BEARISH" if sc <= 40.0 else "NEUTRAL"),
+                }
+        votes_json = json.dumps(votes_dict) if votes_dict else None
+
         with db_session(self.db_path) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO trade_journal (
-                    id, symbol, verdict, status, regime,
+                    id, symbol, verdict, side, status, regime,
                     entry_price, stop_loss, take_profit_1, rr_ratio,
                     position_size_usd, risk_amount_usd, confidence,
-                    summary, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    summary, plugin_votes_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     dossier.dossier_id,
                     dossier.symbol,
                     dossier.verdict,
+                    recorded_side,
                     status,
                     regime,
                     dossier.entry_price,
@@ -71,6 +146,7 @@ class KnowledgeBase:
                     risk_usd,
                     dossier.confidence,
                     dossier.summary,
+                    votes_json,
                     created_at,
                 ),
             )
@@ -81,6 +157,7 @@ class KnowledgeBase:
                 "id": dossier.dossier_id,
                 "symbol": dossier.symbol,
                 "verdict": dossier.verdict,
+                "side": recorded_side,
                 "status": status,
                 "regime": regime,
                 "entry_price": dossier.entry_price,
@@ -91,6 +168,7 @@ class KnowledgeBase:
                 "risk_amount_usd": risk_usd,
                 "confidence": dossier.confidence,
                 "summary": dossier.summary,
+                "plugin_votes_json": votes_json,
                 "created_at": created_at,
             },
         )
@@ -100,7 +178,7 @@ class KnowledgeBase:
                 "dossier_id": dossier.dossier_id,
                 "symbol": dossier.symbol,
                 "verdict": dossier.verdict,
-                "side": dossier.side,
+                "side": recorded_side,
                 "status": status,
                 "regime": regime,
                 "entry_price": dossier.entry_price,
@@ -165,6 +243,7 @@ class KnowledgeBase:
                 """
                 SELECT outcome_24h_pct FROM trade_journal
                 WHERE symbol = ? AND regime = ? AND outcome_24h_pct IS NOT NULL
+                  AND status != 'GEMINI_REVIEWED'
                 """,
                 (symbol, regime),
             ).fetchall()
@@ -186,10 +265,10 @@ class KnowledgeBase:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
                 """
-                SELECT id, symbol, verdict, entry_price, created_at,
-                       outcome_1h_pct, outcome_6h_pct, outcome_24h_pct
+                SELECT id, symbol, verdict, side, status, entry_price, stop_loss,
+                       take_profit_1, created_at, outcome_1h_pct, outcome_6h_pct, outcome_24h_pct
                 FROM trade_journal
-                WHERE outcome_24h_pct IS NULL
+                WHERE outcome_24h_pct IS NULL AND status != 'GEMINI_REVIEWED'
                 """
             ).fetchall()
 
@@ -198,9 +277,17 @@ class KnowledgeBase:
             entry = float(r["entry_price"])
             if not price or entry <= 0:
                 continue
+            direction = self._infer_row_direction(
+                r["side"],
+                r["verdict"],
+                entry,
+                float(r["stop_loss"] or 0.0),
+                float(r["take_profit_1"] or 0.0),
+            )
+            if direction is None:
+                continue
             created = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
             age_hours = (now - created).total_seconds() / 3600.0
-            direction = -1.0 if "SHORT" in str(r["verdict"] or "").upper() else 1.0
             pct = round(((price - entry) / entry) * 100.0 * direction, 2)
             o1 = pct if age_hours >= 1.0 and r["outcome_1h_pct"] is None else None
             o6 = pct if age_hours >= 6.0 and r["outcome_6h_pct"] is None else None
@@ -211,12 +298,14 @@ class KnowledgeBase:
         return updated
 
     def get_calibration_stats(self) -> dict[str, Any]:
-        """Compute empirical Brier score across all resolved 24h journal outcomes."""
+        """Compute empirical Brier score across directional resolved 24h journal outcomes."""
         with db_session(self.db_path) as conn:
             rows = conn.execute(
                 """
                 SELECT confidence, outcome_24h_pct FROM trade_journal
                 WHERE outcome_24h_pct IS NOT NULL
+                  AND confidence > 0
+                  AND status != 'GEMINI_REVIEWED'
                 """
             ).fetchall()
         if not rows:
@@ -327,6 +416,20 @@ class KnowledgeBase:
         symbols = {str(r["symbol"]) for r in rows}
         return round(same_dir_risk, 6), symbols
 
+    def get_same_side_risk_by_symbol(self, side: str) -> dict[str, float]:
+        """Return per-symbol open risk_pct for positions on the same side."""
+        clean_side = "SHORT" if str(side).upper() == "SHORT" else "LONG"
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT symbol, side, risk_pct FROM demo_positions WHERE status = 'OPEN'"
+            ).fetchall()
+        out: dict[str, float] = {}
+        for r in rows:
+            if str(r["side"] or "LONG").upper() == clean_side:
+                sym = str(r["symbol"])
+                out[sym] = round(out.get(sym, 0.0) + float(r["risk_pct"] or 0.0), 6)
+        return out
+
     def list_open_positions(self, current_prices: dict[str, float]) -> list[dict[str, Any]]:
         with db_session(self.db_path) as conn:
             rows = conn.execute(
@@ -347,7 +450,12 @@ class KnowledgeBase:
             out.append(item)
         return out
 
-    def close_demo_position(self, position_id: str, exit_price: float) -> dict[str, Any] | None:
+    def close_demo_position(
+        self,
+        position_id: str,
+        exit_price: float,
+        fee_pct_per_side: float = 0.0,
+    ) -> dict[str, Any] | None:
         closed_row: dict[str, Any] | None = None
         with db_session(self.db_path) as conn:
             row = conn.execute(
@@ -359,9 +467,16 @@ class KnowledgeBase:
             entry = float(row["entry_price"])
             qty = float(row["qty"])
             prev_pnl = float(row["realized_pnl_usd"] or 0.0)
+            prev_fees = float(row["fees_paid_usd"] if "fees_paid_usd" in row.keys() else 0.0)
             direction = -1.0 if str(row["side"] or "LONG").upper() == "SHORT" else 1.0
-            runner_pnl = round((exit_price - entry) * qty * direction, 2)
+            fee_usd = (
+                round((entry + exit_price) * qty * float(fee_pct_per_side), 2)
+                if fee_pct_per_side > 0
+                else 0.0
+            )
+            runner_pnl = round((exit_price - entry) * qty * direction - fee_usd, 2)
             total_pnl = round(prev_pnl + runner_pnl, 2)
+            total_fees = round(prev_fees + fee_usd, 2)
             pnl_pct = (
                 round(((exit_price - entry) / entry) * 100.0 * direction, 2)
                 if entry > 0
@@ -371,10 +486,11 @@ class KnowledgeBase:
             conn.execute(
                 """
                 UPDATE demo_positions
-                SET status = 'CLOSED', exit_price = ?, realized_pnl_usd = ?, closed_at = ?
+                SET status = 'CLOSED', exit_price = ?, realized_pnl_usd = ?,
+                    fees_paid_usd = ?, closed_at = ?
                 WHERE id = ?
                 """,
-                (exit_price, total_pnl, closed_at, position_id),
+                (exit_price, total_pnl, total_fees, closed_at, position_id),
             )
             updated_row = conn.execute(
                 "SELECT * FROM demo_positions WHERE id = ?", (position_id,)
@@ -391,6 +507,7 @@ class KnowledgeBase:
             "exit_price": exit_price,
             "realized_pnl_usd": total_pnl,
             "realized_pnl_pct": pnl_pct,
+            "fees_paid_usd": total_fees,
             "status": "CLOSED",
         }
 
@@ -413,8 +530,13 @@ class KnowledgeBase:
         self._sync_doc("demo_positions", position_id, dict(row))
         return True
 
-    def move_position_sl_to_breakeven(self, position_id: str) -> dict[str, Any] | None:
-        """Lock an OPEN demo position's stop_loss to entry_price and release risk heat."""
+    def move_position_sl_to_breakeven(
+        self,
+        position_id: str,
+        mark_price: float | None = None,
+        fee_buffer_pct: float = 0.0,
+    ) -> dict[str, Any] | None:
+        """Lock an OPEN demo position's stop_loss to BE / fee-covered BE+ and release risk heat."""
         updated_doc: dict[str, Any] | None = None
         with db_session(self.db_path) as conn:
             row = conn.execute(
@@ -424,13 +546,22 @@ class KnowledgeBase:
             if not row:
                 return None
             entry = float(row["entry_price"])
+            is_short = str(row["side"] or "LONG").upper() == "SHORT"
+            new_sl = entry
+            if fee_buffer_pct > 0 and mark_price is not None and mark_price > 0:
+                clearance = max(0.003, 4.0 * float(fee_buffer_pct))
+                buf = 2.0 * float(fee_buffer_pct)
+                if not is_short and mark_price >= entry * (1.0 + clearance):
+                    new_sl = round(entry * (1.0 + buf), 4)
+                elif is_short and mark_price <= entry * (1.0 - clearance):
+                    new_sl = round(entry * (1.0 - buf), 4)
             conn.execute(
                 """
                 UPDATE demo_positions
                 SET stop_loss = ?, risk_usd = 0.0, risk_pct = 0.0
                 WHERE id = ? AND status = 'OPEN'
                 """,
-                (entry, position_id),
+                (new_sl, position_id),
             )
             fresh = conn.execute(
                 "SELECT * FROM demo_positions WHERE id = ?", (position_id,)
@@ -536,6 +667,230 @@ class KnowledgeBase:
         for doc in triggered:
             self._sync_doc("price_alerts", str(doc["id"]), doc)
         return triggered
+
+    def create_pending_order(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        trigger_price: float,
+        stop_loss: float,
+        take_profit_1: float,
+        take_profit_2: float | None = None,
+        current_price: float | None = None,
+        invalidation_price: float | None = None,
+        trigger_condition: str | None = None,
+        equity_usd: float = 10000.0,
+        risk_pct: float = 0.005,
+        note: str = "",
+        order_id: str | None = None,
+    ) -> dict[str, Any]:
+        from uuid import uuid4
+
+        oid = order_id or str(uuid4())
+        clean_side = "SHORT" if str(side).upper() == "SHORT" else "LONG"
+        t_px = round(float(trigger_price), 4)
+        sl_px = round(float(stop_loss), 4)
+        tp1_px = round(float(take_profit_1), 4)
+        tp2_px = round(float(take_profit_2), 4) if take_profit_2 is not None else None
+        inval_px = round(
+            float(invalidation_price)
+            if invalidation_price is not None and invalidation_price > 0
+            else sl_px,
+            4,
+        )
+        if trigger_condition and str(trigger_condition).upper() in ("ABOVE", "BELOW"):
+            cond = str(trigger_condition).upper()
+        elif current_price is not None and current_price > 0:
+            cond = "ABOVE" if t_px >= float(current_price) else "BELOW"
+        else:
+            cond = "BELOW" if clean_side == "LONG" else "ABOVE"
+
+        now_iso = utc_now().isoformat()
+        clean_note = note.strip()[:200]
+        doc = {
+            "id": oid,
+            "symbol": symbol,
+            "side": clean_side,
+            "trigger_condition": cond,
+            "trigger_price": t_px,
+            "stop_loss": sl_px,
+            "take_profit_1": tp1_px,
+            "take_profit_2": tp2_px,
+            "invalidation_price": inval_px,
+            "equity_usd": round(float(equity_usd), 2),
+            "risk_pct": round(float(risk_pct), 6),
+            "status": "ARMED",
+            "note": clean_note,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        with db_session(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO pending_orders (
+                    id, symbol, side, trigger_condition, trigger_price,
+                    stop_loss, take_profit_1, take_profit_2, invalidation_price,
+                    equity_usd, risk_pct, status, note, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ARMED', ?, ?, ?)
+                """,
+                (
+                    oid,
+                    symbol,
+                    clean_side,
+                    cond,
+                    t_px,
+                    sl_px,
+                    tp1_px,
+                    tp2_px,
+                    inval_px,
+                    doc["equity_usd"],
+                    doc["risk_pct"],
+                    clean_note,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+        self._sync_doc("pending_orders", oid, doc)
+        return doc
+
+    def list_pending_orders(
+        self, status: str | None = None, limit: int = 40
+    ) -> list[dict[str, Any]]:
+        with db_session(self.db_path) as conn:
+            if status:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM pending_orders
+                    WHERE status = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (status.upper(), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM pending_orders
+                    WHERE status != 'CANCELED'
+                    ORDER BY CASE WHEN status = 'ARMED' THEN 0 ELSE 1 END, created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_pending_order_status(
+        self, order_id: str, status: str, note: str | None = None
+    ) -> dict[str, Any] | None:
+        updated_doc: dict[str, Any] | None = None
+        now_iso = utc_now().isoformat()
+        with db_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM pending_orders WHERE id = ?", (order_id,)
+            ).fetchone()
+            if not row:
+                return None
+            new_note = note.strip()[:200] if note is not None else str(row["note"] or "")
+            conn.execute(
+                """
+                UPDATE pending_orders
+                SET status = ?, note = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (status.upper(), new_note, now_iso, order_id),
+            )
+            fresh = conn.execute(
+                "SELECT * FROM pending_orders WHERE id = ?", (order_id,)
+            ).fetchone()
+            if fresh:
+                updated_doc = dict(fresh)
+        if updated_doc:
+            self._sync_doc("pending_orders", order_id, updated_doc)
+        return updated_doc
+
+    def cancel_pending_order(self, order_id: str, reason: str = "") -> bool:
+        note = reason.strip()[:200] if reason else None
+        res = self.update_pending_order_status(order_id, "CANCELED", note=note)
+        return res is not None
+
+    def get_plugin_attribution(self) -> list[dict[str, Any]]:
+        """Compute per-plugin empirical 24h directional accuracy and suggested weights."""
+        from intelligence.confluence_gate import DEFAULT_WEIGHTS
+
+        with db_session(self.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT verdict, side, entry_price, stop_loss, take_profit_1,
+                       outcome_24h_pct, plugin_votes_json
+                FROM trade_journal
+                WHERE outcome_24h_pct IS NOT NULL
+                  AND plugin_votes_json IS NOT NULL
+                  AND status != 'GEMINI_REVIEWED'
+                """
+            ).fetchall()
+
+        stats: dict[str, dict[str, int]] = {
+            mod_id: {"samples": 0, "wins": 0} for mod_id in DEFAULT_WEIGHTS
+        }
+        for r in rows:
+            direction = self._infer_row_direction(
+                r["side"],
+                r["verdict"],
+                float(r["entry_price"] or 0.0),
+                float(r["stop_loss"] or 0.0),
+                float(r["take_profit_1"] or 0.0),
+            )
+            if direction is None:
+                continue
+            out_pct = float(r["outcome_24h_pct"] or 0.0)
+            if abs(out_pct) < 1e-9:
+                continue
+            raw_price_change = out_pct * direction
+            try:
+                votes = json.loads(str(r["plugin_votes_json"]))
+            except Exception:
+                continue
+            if not isinstance(votes, dict):
+                continue
+            for mod_id, v in votes.items():
+                if not isinstance(v, dict):
+                    continue
+                bias = str(v.get("bias") or "NEUTRAL").upper()
+                if bias not in ("BULLISH", "BEARISH"):
+                    continue
+                st = stats.setdefault(mod_id, {"samples": 0, "wins": 0})
+                st["samples"] += 1
+                if (bias == "BULLISH" and raw_price_change > 0) or (
+                    bias == "BEARISH" and raw_price_change < 0
+                ):
+                    st["wins"] += 1
+
+        raw_scores: dict[str, float] = {}
+        for mod_id, base_w in DEFAULT_WEIGHTS.items():
+            st = stats.get(mod_id, {"samples": 0, "wins": 0})
+            if st["samples"] >= 3:
+                hr = st["wins"] / float(st["samples"])
+                raw_scores[mod_id] = max(0.05, base_w * (0.5 + hr))
+            else:
+                raw_scores[mod_id] = base_w
+        tot_s = sum(raw_scores.values()) or 1.0
+
+        result: list[dict[str, Any]] = []
+        for mod_id in DEFAULT_WEIGHTS:
+            st = stats.get(mod_id, {"samples": 0, "wins": 0})
+            n = st["samples"]
+            hr_pct = round((st["wins"] / float(n)) * 100.0, 1) if n > 0 else None
+            result.append(
+                {
+                    "module_id": mod_id,
+                    "samples": n,
+                    "wins": st["wins"],
+                    "hit_rate_pct": hr_pct,
+                    "suggested_weight": round(raw_scores[mod_id] / tot_s, 2),
+                }
+            )
+        return result
 
     def get_paper_analytics(self) -> dict[str, Any]:
         """Compute per-pair and overall closed paper-trade performance metrics."""

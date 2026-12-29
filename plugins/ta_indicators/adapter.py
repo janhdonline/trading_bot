@@ -3,7 +3,12 @@ from __future__ import annotations
 import pandas as pd
 import pandas_ta_classic as ta
 
-from core.indicators import compute_daily_session_vwap, validate_ohlcv_bars
+from core.indicators import (
+    compute_daily_session_vwap,
+    compute_volume_profile,
+    detect_fvg_zones,
+    validate_ohlcv_bars,
+)
 from core.interfaces import BasePlugin
 from core.schemas import MarketSnapshot, OHLCVBar, PluginSignal
 
@@ -82,6 +87,9 @@ class TAIndicatorsPlugin(BasePlugin):
 
         vwap_series = compute_daily_session_vwap(bars)
         vwap = float(vwap_series[-1]["value"]) if vwap_series else close
+        vp = compute_volume_profile(bars)
+        fvgs = detect_fvg_zones(bars)
+        poc_px = float(vp.get("poc", 0.0))
 
         # v6.0/v7.0 Sniper Liquidity-Sweep Pullback + FOMO-Chase Guard
         dist_ema20_atr = round(abs(close - ema20) / max(atr, 1e-6), 2)
@@ -106,15 +114,39 @@ class TAIndicatorsPlugin(BasePlugin):
             sniper_short_ready and htf_stack_bear and volume_surge_ok and adx >= 15.0
         )
         if macro_ema200_bias == "BULLISH":
-            trigger_price = round(
-                float(prev["high"]) if recent_rsi_min < 40.0 else min(ema20, close * 0.992), 4
-            )
+            base_trig = float(prev["high"]) if recent_rsi_min < 40.0 else min(ema20, close * 0.992)
+            bull_fvg_mids = [
+                float(z["mid"])
+                for z in fvgs
+                if z["type"] == "BULL"
+                and float(z["mid"]) <= close
+                and (close - float(z["mid"])) <= 1.5 * atr
+            ]
+            if recent_rsi_min >= 40.0:
+                if bull_fvg_mids:
+                    base_trig = max(bull_fvg_mids)
+                elif poc_px > 0 and poc_px <= close and (close - poc_px) <= 1.5 * atr:
+                    base_trig = poc_px
+            trigger_price = round(base_trig, 4)
         elif macro_ema200_bias == "BEARISH":
-            trigger_price = round(
-                float(prev["low"]) if recent_rsi_max > 60.0 else max(ema20, close * 1.008), 4
-            )
+            base_trig = float(prev["low"]) if recent_rsi_max > 60.0 else max(ema20, close * 1.008)
+            bear_fvg_mids = [
+                float(z["mid"])
+                for z in fvgs
+                if z["type"] == "BEAR"
+                and float(z["mid"]) >= close
+                and (float(z["mid"]) - close) <= 1.5 * atr
+            ]
+            if recent_rsi_max <= 60.0:
+                if bear_fvg_mids:
+                    base_trig = min(bear_fvg_mids)
+                elif poc_px > 0 and poc_px >= close and (poc_px - close) <= 1.5 * atr:
+                    base_trig = poc_px
+            trigger_price = round(base_trig, 4)
         else:
-            trigger_price = round(ema20, 4)
+            trigger_price = round(
+                poc_px if (poc_px > 0 and abs(poc_px - close) <= 1.5 * atr) else ema20, 4
+            )
         trigger_distance_pct = round(((trigger_price - close) / max(close, 1e-6)) * 100.0, 2)
 
         bias_1h = (
@@ -124,6 +156,7 @@ class TAIndicatorsPlugin(BasePlugin):
         )
         bias_4h = _timeframe_bias(snapshot.ohlcv_4h) if snapshot.ohlcv_4h else bias_1h
         bias_15m = _timeframe_bias(snapshot.ohlcv_15m) if snapshot.ohlcv_15m else bias_1h
+        bias_1d = _timeframe_bias(snapshot.ohlcv_1d) if snapshot.ohlcv_1d else bias_4h
 
         if bias_4h == bias_1h == bias_15m == "BULLISH":
             mtf_alignment = "ALIGNED_BULL"
@@ -150,6 +183,11 @@ class TAIndicatorsPlugin(BasePlugin):
             score += 10.0
         elif mtf_alignment == "COUNTER_TREND":
             score -= 20.0
+        if snapshot.ohlcv_1d:
+            if bias_1d == "BULLISH" and score >= 55.0:
+                score += 4.0
+            elif bias_1d == "BEARISH" and score <= 45.0:
+                score -= 4.0
         if s_plus_long_ready:
             score = max(score, 92.0)
         elif s_plus_short_ready:
@@ -174,13 +212,18 @@ class TAIndicatorsPlugin(BasePlugin):
                 )
             )
         )
+        tf_str = (
+            f"1d:{bias_1d}/4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}"
+            if snapshot.ohlcv_1d
+            else f"4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}"
+        )
         return PluginSignal(
             module_id=self.module_id,
             score=score,
             bias=bias,
             confidence=min(1.0, round(adx / 40.0, 2)),
             summary=(
-                f"MTF={mtf_alignment} (4h:{bias_4h}/1h:{bias_1h}/15m:{bias_15m}), "
+                f"MTF={mtf_alignment} ({tf_str}), "
                 f"RSI={rsi:.1f}, ADX={adx:.1f}, Vol={vol_ratio_20:.2f}x{sweep_tag}"
             ),
             metrics={
@@ -197,6 +240,7 @@ class TAIndicatorsPlugin(BasePlugin):
                 "atr": round(atr, 4),
                 "adx": round(adx, 2),
                 "vwap": round(vwap, 4),
+                "poc": round(poc_px, 4),
                 "dist_ema20_atr": dist_ema20_atr,
                 "fomo_chasing": fomo_chasing,
                 "macro_ema200_bias": macro_ema200_bias,
@@ -206,6 +250,7 @@ class TAIndicatorsPlugin(BasePlugin):
                 "s_plus_short_ready": s_plus_short_ready,
                 "trigger_price": trigger_price,
                 "trigger_distance_pct": trigger_distance_pct,
+                "bias_1d": bias_1d,
                 "bias_4h": bias_4h,
                 "bias_1h": bias_1h,
                 "bias_15m": bias_15m,

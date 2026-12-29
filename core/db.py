@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS trade_journal (
     id TEXT PRIMARY KEY,
     symbol TEXT NOT NULL,
     verdict TEXT NOT NULL,
+    side TEXT NOT NULL DEFAULT 'NONE',
     status TEXT NOT NULL, -- APPROVED_DEMO | REJECTED_SHADOW | CLOSED
     regime TEXT NOT NULL,
     entry_price REAL NOT NULL,
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS trade_journal (
     risk_amount_usd REAL NOT NULL,
     confidence INTEGER NOT NULL,
     summary TEXT NOT NULL,
+    plugin_votes_json TEXT,
     outcome_1h_pct REAL,
     outcome_6h_pct REAL,
     outcome_24h_pct REAL,
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS demo_positions (
     status TEXT NOT NULL, -- OPEN | CLOSED
     exit_price REAL,
     realized_pnl_usd REAL DEFAULT 0.0,
+    fees_paid_usd REAL NOT NULL DEFAULT 0.0,
     opened_at TEXT NOT NULL,
     closed_at TEXT
 );
@@ -79,6 +82,27 @@ CREATE TABLE IF NOT EXISTS price_alerts (
 
 CREATE INDEX IF NOT EXISTS idx_price_alerts_status
     ON price_alerts(status);
+
+CREATE TABLE IF NOT EXISTS pending_orders (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL, -- LONG | SHORT
+    trigger_condition TEXT NOT NULL, -- ABOVE | BELOW
+    trigger_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    take_profit_1 REAL NOT NULL,
+    take_profit_2 REAL,
+    invalidation_price REAL NOT NULL,
+    equity_usd REAL NOT NULL DEFAULT 10000.0,
+    risk_pct REAL NOT NULL DEFAULT 0.005,
+    status TEXT NOT NULL DEFAULT 'ARMED', -- ARMED | FILLED | INVALIDATED | EXPIRED | CANCELED
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_orders_status
+    ON pending_orders(status);
 """
 
 
@@ -120,3 +144,17 @@ def init_db(db_path: str | Path) -> None:
             conn.execute(
                 "ALTER TABLE demo_positions ADD COLUMN tp1_hit INTEGER NOT NULL DEFAULT 0;"
             )
+        if "fees_paid_usd" not in cols:
+            conn.execute(
+                "ALTER TABLE demo_positions ADD COLUMN fees_paid_usd REAL NOT NULL DEFAULT 0.0;"
+            )
+        j_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(trade_journal);").fetchall()
+        }
+        if "side" not in j_cols:
+            conn.execute(
+                "ALTER TABLE trade_journal ADD COLUMN side TEXT NOT NULL DEFAULT 'NONE';"
+            )
+        if "plugin_votes_json" not in j_cols:
+            conn.execute("ALTER TABLE trade_journal ADD COLUMN plugin_votes_json TEXT;")

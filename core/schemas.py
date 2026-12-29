@@ -44,6 +44,7 @@ class MarketSnapshot(BaseModel):
     ohlcv: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_4h: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_15m: list[OHLCVBar] = Field(default_factory=list)
+    ohlcv_1d: list[OHLCVBar] = Field(default_factory=list)
     timestamp_utc: datetime = Field(default_factory=utc_now)
 
 
@@ -116,6 +117,9 @@ class FactSheet(BaseModel):
     checklist_8pt: list[dict[str, Any]] = Field(default_factory=list)
     atr_14: float = 0.0
     brier_score: float | None = None
+    volume_profile: dict[str, float] = Field(default_factory=dict)
+    fvg_zones: list[dict[str, Any]] = Field(default_factory=list)
+    btc_correlation: float | None = None
 
 
 class CouncilSide(BaseModel):
@@ -168,3 +172,6 @@ class TradeDossier(BaseModel):
     bear_case: CouncilSide | None = None
     risk_verdict: RiskVerdict | None = None
     ai_status: str = "UNCONFIGURED_SAFE_HOLD"
+    volume_profile: dict[str, float] = Field(default_factory=dict)
+    fvg_zones: list[dict[str, Any]] = Field(default_factory=list)
+    btc_correlation: float | None = None

@@ -9,7 +9,12 @@ from connectors.exchanges.bybit_demo import BybitDemoExchange
 from connectors.exchanges.public_feed import PublicMarketFeed
 from connectors.integrations_store import IntegrationsStore
 from connectors.social.crypto_rss import CryptoRSSFeed
-from core.indicators import compute_chart_indicators, compute_sparkline, validate_ohlcv_bars
+from core.indicators import (
+    compute_chart_indicators,
+    compute_return_correlation,
+    compute_sparkline,
+    validate_ohlcv_bars,
+)
 from core.schemas import MarketSnapshot, OHLCVBar
 from intelligence.knowledge_base import KnowledgeBase
 
@@ -48,10 +53,11 @@ def generate_demo_bars(
     p = prof["base"]
     drift = prof["drift"]
     step = p * 0.0012
+    phase = ALL_SUPPORTED_PAIRS.index(symbol) if symbol in ALL_SUPPORTED_PAIRS else 0
     bars: list[OHLCVBar] = []
     for i in range(n):
         ts = aligned_now - (n - 1 - i) * interval_ms
-        wave = ((i % 5) - 2) * step * 0.9
+        wave = (((i + phase) % 5) - 2) * step * 0.9
         delta = wave + step * drift
         o = p
         c = max(0.01, p + delta)
@@ -396,7 +402,33 @@ class LiveSyncWorker:
             ohlcv=bars_1h,
             ohlcv_4h=self.bars_4h_by_symbol.get(symbol, []),
             ohlcv_15m=self.bars_15m_by_symbol.get(symbol, []),
+            ohlcv_1d=self.bars_1d_by_symbol.get(symbol, []),
         )
+
+    def get_btc_correlation(self, symbol: str, window: int = 72) -> float:
+        if symbol == "BTC/USDT":
+            return 1.0
+        bars_sym = self.bars_by_symbol.get(symbol, [])
+        bars_btc = self.bars_by_symbol.get("BTC/USDT", [])
+        return compute_return_correlation(bars_sym, bars_btc, window=window)
+
+    def get_symbol_correlations(
+        self,
+        symbol: str,
+        peers: list[str] | set[str] | None = None,
+        window: int = 72,
+    ) -> dict[str, float]:
+        target_peers = list(peers) if peers is not None else list(ALL_SUPPORTED_PAIRS)
+        bars_sym = self.bars_by_symbol.get(symbol, [])
+        out: dict[str, float] = {}
+        for p in target_peers:
+            if p == symbol:
+                out[p] = 1.0
+            else:
+                out[p] = compute_return_correlation(
+                    bars_sym, self.bars_by_symbol.get(p, []), window=window
+                )
+        return out
 
     async def sync_once(self, symbol: str = "BTC/USDT") -> dict[str, Any]:
         fetched = False

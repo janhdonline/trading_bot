@@ -275,6 +275,153 @@ def detect_sr_and_signal_markers(
     return sr_levels, markers[-8:]
 
 
+def compute_volume_profile(
+    bars: list[OHLCVBar], bins: int = 24, value_area_pct: float = 0.70
+) -> dict[str, float]:
+    """Compute 24-bin Volume Profile (POC, VAH, VAL) enclosing 70% value area."""
+    window = bars[-120:] if len(bars) > 120 else bars
+    if not window or bins <= 0:
+        return {}
+    min_low = min(b.low for b in window)
+    max_high = max(b.high for b in window)
+    if max_high <= min_low or max_high <= 0:
+        mid = round(window[-1].close, 4)
+        return {"poc": mid, "vah": mid, "val": mid}
+
+    bin_w = (max_high - min_low) / float(bins)
+    vol_bins = [0.0] * bins
+    for b in window:
+        v = max(0.0, float(b.volume))
+        if v <= 0:
+            continue
+        b_lo = max(min_low, b.low)
+        b_hi = min(max_high, b.high)
+        if b_hi <= b_lo + 1e-12:
+            idx = min(bins - 1, max(0, int((b_lo - min_low) / bin_w)))
+            vol_bins[idx] += v
+            continue
+        span = b_hi - b_lo
+        i0 = min(bins - 1, max(0, int((b_lo - min_low) / bin_w)))
+        i1 = min(bins - 1, max(0, int((b_hi - min_low) / bin_w)))
+        for k in range(i0, i1 + 1):
+            edge_lo = min_low + k * bin_w
+            edge_hi = edge_lo + bin_w
+            overlap = max(0.0, min(b_hi, edge_hi) - max(b_lo, edge_lo))
+            vol_bins[k] += v * (overlap / span)
+
+    total_vol = sum(vol_bins)
+    if total_vol <= 0:
+        mid = round((min_low + max_high) / 2.0, 4)
+        return {"poc": mid, "vah": mid, "val": mid}
+
+    poc_idx = max(range(bins), key=lambda i: vol_bins[i])
+    poc = min_low + (poc_idx + 0.5) * bin_w
+
+    lo_idx = poc_idx
+    hi_idx = poc_idx
+    acc_vol = vol_bins[poc_idx]
+    target_vol = total_vol * max(0.05, min(1.0, value_area_pct))
+    while acc_vol < target_vol and (lo_idx > 0 or hi_idx < bins - 1):
+        up_vol = vol_bins[hi_idx + 1] if hi_idx + 1 < bins else -1.0
+        dn_vol = vol_bins[lo_idx - 1] if lo_idx - 1 >= 0 else -1.0
+        if up_vol >= dn_vol:
+            hi_idx += 1
+            acc_vol += vol_bins[hi_idx]
+        else:
+            lo_idx -= 1
+            acc_vol += vol_bins[lo_idx]
+
+    val = min_low + lo_idx * bin_w
+    vah = min_low + (hi_idx + 1) * bin_w
+    return {
+        "poc": round(poc, 4),
+        "vah": round(max(vah, poc), 4),
+        "val": round(min(val, poc), 4),
+    }
+
+
+def detect_fvg_zones(bars: list[OHLCVBar], lookback: int = 48) -> list[dict[str, Any]]:
+    """Detect unmitigated 3-candle Bullish and Bearish Fair Value Gaps (FVG)."""
+    window = bars[-lookback:] if len(bars) > lookback else bars
+    if len(window) < 3:
+        return []
+    cur_px = window[-1].close
+    zones: list[dict[str, Any]] = []
+    for i in range(2, len(window)):
+        b_prev2 = window[i - 2]
+        b_cur = window[i]
+        if b_prev2.high < b_cur.low:
+            bottom = b_prev2.high
+            top = b_cur.low
+            mid = (top + bottom) / 2.0
+            if all(window[k].low > mid for k in range(i + 1, len(window))):
+                zones.append(
+                    {
+                        "type": "BULL",
+                        "bottom": round(bottom, 4),
+                        "top": round(top, 4),
+                        "mid": round(mid, 4),
+                        "timestamp": int(b_cur.timestamp // 1000),
+                    }
+                )
+        elif b_prev2.low > b_cur.high:
+            top = b_prev2.low
+            bottom = b_cur.high
+            mid = (top + bottom) / 2.0
+            if all(window[k].high < mid for k in range(i + 1, len(window))):
+                zones.append(
+                    {
+                        "type": "BEAR",
+                        "bottom": round(bottom, 4),
+                        "top": round(top, 4),
+                        "mid": round(mid, 4),
+                        "timestamp": int(b_cur.timestamp // 1000),
+                    }
+                )
+    zones.sort(key=lambda z: abs(float(z["mid"]) - cur_px))
+    return zones[:6]
+
+
+def compute_return_correlation(
+    bars_a: list[OHLCVBar], bars_b: list[OHLCVBar], window: int = 72
+) -> float:
+    """Compute bounded Pearson correlation [-1, 1] of bar-to-bar percentage returns."""
+    if bars_a is bars_b and len(bars_a) >= 2:
+        return 1.0
+    if len(bars_a) < 13 or len(bars_b) < 13:
+        return 0.0
+
+    map_a = {b.timestamp: b.close for b in bars_a if b.close > 0}
+    map_b = {b.timestamp: b.close for b in bars_b if b.close > 0}
+    common_ts = sorted(set(map_a.keys()) & set(map_b.keys()))
+    if len(common_ts) >= 13:
+        ts_slice = common_ts[-(window + 1) :]
+        ca = [map_a[t] for t in ts_slice]
+        cb = [map_b[t] for t in ts_slice]
+    else:
+        m = min(len(bars_a), len(bars_b), window + 1)
+        ca = [b.close for b in bars_a[-m:] if b.close > 0]
+        cb = [b.close for b in bars_b[-m:] if b.close > 0]
+        m2 = min(len(ca), len(cb))
+        if m2 < 13:
+            return 0.0
+        ca, cb = ca[-m2:], cb[-m2:]
+
+    ra = [(ca[i] - ca[i - 1]) / ca[i - 1] for i in range(1, len(ca))]
+    rb = [(cb[i] - cb[i - 1]) / cb[i - 1] for i in range(1, len(cb))]
+    if len(ra) < 12:
+        return 0.0
+    mean_a = sum(ra) / len(ra)
+    mean_b = sum(rb) / len(rb)
+    cov = sum((ra[i] - mean_a) * (rb[i] - mean_b) for i in range(len(ra)))
+    var_a = sum((x - mean_a) ** 2 for x in ra)
+    var_b = sum((x - mean_b) ** 2 for x in rb)
+    if var_a <= 1e-18 or var_b <= 1e-18:
+        return 0.0
+    r = cov / math.sqrt(var_a * var_b)
+    return round(max(-1.0, min(1.0, r)), 4)
+
+
 def compute_sparkline(bars: list[OHLCVBar], points: int = 24) -> list[float]:
     """Return last N closing prices for inline scanner sparklines."""
     if not bars:
@@ -298,6 +445,8 @@ def compute_chart_indicators(bars: list[OHLCVBar]) -> dict[str, Any]:
             "macd": {"line": [], "signal": [], "hist": []},
             "sr_levels": {"support": 0.0, "resistance": 0.0, "pivot": 0.0},
             "signal_markers": [],
+            "volume_profile": {},
+            "fvg_zones": [],
         }
 
     closes = [b.close for b in clean]
@@ -310,6 +459,8 @@ def compute_chart_indicators(bars: list[OHLCVBar]) -> dict[str, Any]:
     rsi14 = compute_wilder_rsi(clean, 14)
     macd = compute_macd(clean, 12, 26, 9)
     sr_levels, markers = detect_sr_and_signal_markers(clean)
+    vp = compute_volume_profile(clean)
+    fvgs = detect_fvg_zones(clean)
 
     return {
         "ema20": [{"time": times[i], "value": round(e20[i], 4)} for i in range(len(clean))],
@@ -326,4 +477,6 @@ def compute_chart_indicators(bars: list[OHLCVBar]) -> dict[str, Any]:
         "macd": macd,
         "sr_levels": sr_levels,
         "signal_markers": markers,
+        "volume_profile": vp,
+        "fvg_zones": fvgs,
     }

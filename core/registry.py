@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,19 +22,41 @@ class ModuleRegistry:
         self,
         modules_yaml: str | Path = "config/modules.yaml",
         plugins_dir: str | Path = "plugins",
+        state_store: Any = None,
     ) -> None:
         self.modules_yaml = Path(modules_yaml)
         self.plugins_dir = Path(plugins_dir)
+        self.state_store = state_store
 
     def load_config(self) -> dict[str, Any]:
-        if not self.modules_yaml.exists():
-            return {"plugins": {}, "connectors": {}}
-        return yaml.safe_load(self.modules_yaml.read_text(encoding="utf-8")) or {}
+        base: dict[str, Any] = {"plugins": {}, "connectors": {}}
+        if self.modules_yaml.exists():
+            loaded = yaml.safe_load(self.modules_yaml.read_text(encoding="utf-8")) or {}
+            if isinstance(loaded, dict):
+                base.update(loaded)
+        if self.state_store is not None and hasattr(self.state_store, "get_system_state"):
+            raw = self.state_store.get_system_state("modules_config_json")
+            if raw:
+                try:
+                    override = json.loads(raw)
+                    if isinstance(override, dict) and isinstance(override.get("plugins"), dict):
+                        plugins_cfg = base.setdefault("plugins", {})
+                        for mod_id, mod_vals in override["plugins"].items():
+                            if isinstance(mod_vals, dict):
+                                cur = dict(plugins_cfg.get(mod_id) or {})
+                                cur.update(mod_vals)
+                                plugins_cfg[mod_id] = cur
+                except Exception:
+                    pass
+        return base
 
     def save_config(self, config: dict[str, Any]) -> None:
+        self.modules_yaml.parent.mkdir(parents=True, exist_ok=True)
         self.modules_yaml.write_text(
             yaml.safe_dump(config, sort_keys=False), encoding="utf-8"
         )
+        if self.state_store is not None and hasattr(self.state_store, "set_system_state"):
+            self.state_store.set_system_state("modules_config_json", json.dumps(config))
 
     def list_plugins(self) -> list[ModuleEntry]:
         cfg = self.load_config().get("plugins", {})

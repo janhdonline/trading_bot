@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
 from connectors.social.firewall import wrap_untrusted_feed
 from core.circuit_breaker import CircuitBreaker
+from core.indicators import compute_volume_profile, detect_fvg_zones
 from core.interfaces import BasePlugin
 from core.schemas import FactSheet, MarketSnapshot
 from intelligence.confluence_gate import ConfluenceGate
@@ -26,6 +29,7 @@ class FactBuilder:
         snapshot: MarketSnapshot,
         plugins: list[tuple[BasePlugin, float]],
         raw_headlines: list[str] | None = None,
+        btc_correlation: float | None = None,
     ) -> FactSheet:
         signals = await self.circuit_breaker.run_all(plugins, snapshot)
 
@@ -36,6 +40,8 @@ class FactBuilder:
         atr_14 = 0.0
         supports: list[float] = []
         resistances: list[float] = []
+        volume_profile: dict[str, float] = {}
+        fvg_zones: list[dict[str, Any]] = []
 
         for sig in signals:
             if sig.module_id == "macro_regime" and sig.ok:
@@ -48,8 +54,21 @@ class FactBuilder:
                     supports.append(float(sig.metrics["support"]))
                 if "resistance" in sig.metrics:
                     resistances.append(float(sig.metrics["resistance"]))
+                if sig.metrics.get("poc"):
+                    volume_profile = {
+                        "poc": float(sig.metrics["poc"]),
+                        "vah": float(sig.metrics.get("vah", sig.metrics["poc"])),
+                        "val": float(sig.metrics.get("val", sig.metrics["poc"])),
+                    }
+                if isinstance(sig.metrics.get("fvg_zones"), list):
+                    fvg_zones = list(sig.metrics["fvg_zones"])
             elif sig.module_id == "ta_indicators" and sig.ok:
                 atr_14 = float(sig.metrics.get("atr", 0.0))
+
+        if not volume_profile and snapshot.ohlcv:
+            volume_profile = compute_volume_profile(snapshot.ohlcv)
+        if not fvg_zones and snapshot.ohlcv:
+            fvg_zones = detect_fvg_zones(snapshot.ohlcv)
 
         sanitized_news = wrap_untrusted_feed(raw_headlines or [], max_items=10)
 
@@ -110,4 +129,7 @@ class FactBuilder:
             checklist_8pt=confluence.checklist_8pt,
             atr_14=atr_14,
             brier_score=brier_score,
+            volume_profile=volume_profile,
+            fvg_zones=fvg_zones,
+            btc_correlation=btc_correlation,
         )

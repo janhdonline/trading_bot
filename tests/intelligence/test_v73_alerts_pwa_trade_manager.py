@@ -155,10 +155,10 @@ def test_v73_pwa_alerts_breakeven_csv_and_10_pairs_api(tmp_path: Path, monkeypat
         assert r_sw.status_code == 200
         assert "javascript" in r_sw.headers.get("content-type", "")
 
-        # Health v7.3.0
+        # Health v7.3.0+
         r_h = client.get("/api/health")
         assert r_h.status_code == 200
-        assert r_h.json()["version"] == "7.3.0"
+        assert r_h.json()["version"] == "8.0.0"
         assert r_h.json()["pwa_enabled"] is True
 
         # 10-pair universe selection (AVAX/USDT and SUI/USDT)

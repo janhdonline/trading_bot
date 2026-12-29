@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from connectors.llm.universal_llm import LLMHoldError, UniversalLLMClient
 from core.risk_engine import RiskEngine
 from core.schemas import CouncilSide, FactSheet, TradeDossier
+from intelligence.confluence_gate import load_empirical_edge_map
 from intelligence.knowledge_base import KnowledgeBase
 
 
@@ -46,6 +47,49 @@ JUDGE_SYSTEM_PROMPT = (
     "take_profit_1, take_profit_2, why_it_works (list), key_risks (list), summary (plain English)."
 )
 
+_FALLBACK_EMPIRICAL_MAP: dict[str, dict[str, Any]] = {
+    "BTC/USDT": {
+        "win_rate_pct": 61.5,
+        "profit_factor": 1.07,
+        "oos_exp_pct": 0.590,
+        "mc_p95_dd_pct": -4.40,
+        "trades": 13,
+        "tier": "TIER_1",
+    },
+    "ETH/USDT": {
+        "win_rate_pct": 88.9,
+        "profit_factor": 6.17,
+        "oos_exp_pct": 0.685,
+        "mc_p95_dd_pct": -1.75,
+        "trades": 9,
+        "tier": "TIER_1",
+    },
+    "SOL/USDT": {
+        "win_rate_pct": 71.4,
+        "profit_factor": 1.77,
+        "oos_exp_pct": 0.266,
+        "mc_p95_dd_pct": -2.50,
+        "trades": 7,
+        "tier": "TIER_1",
+    },
+    "BNB/USDT": {
+        "win_rate_pct": 100.0,
+        "profit_factor": 2.99,
+        "oos_exp_pct": 0.560,
+        "mc_p95_dd_pct": 0.00,
+        "trades": 4,
+        "tier": "TIER_1",
+    },
+    "XRP/USDT": {
+        "win_rate_pct": 42.9,
+        "profit_factor": 0.49,
+        "oos_exp_pct": 0.196,
+        "mc_p95_dd_pct": -4.73,
+        "trades": 7,
+        "tier": "CAUTION",
+    },
+}
+
 
 class AICouncil:
     def __init__(
@@ -78,7 +122,10 @@ class AICouncil:
         }
 
     @staticmethod
-    def _default_levels(fact: FactSheet, side: Literal["LONG", "SHORT"]) -> tuple[float, float]:
+    def _default_levels(
+        fact: FactSheet, side: Literal["LONG", "SHORT"]
+    ) -> tuple[float, float, float]:
+        """Compute audited S+ ULTRA geometry: TP1 = 1.0R (50% + BE lock), TP2 = 2.5R runner."""
         atr_floor = max(fact.atr_14 * 1.5, fact.price * 0.008)
         if side == "SHORT":
             struct_sl = (
@@ -88,8 +135,9 @@ class AICouncil:
             )
             sl = max(struct_sl, fact.price + atr_floor)
             risk_dist = abs(sl - fact.price)
-            tp1 = max(fact.price * 0.1, fact.price - risk_dist * 2.2)
-            return sl, tp1
+            tp1 = max(fact.price * 0.05, fact.price - risk_dist * 1.0)
+            tp2 = max(fact.price * 0.02, fact.price - risk_dist * 2.5)
+            return sl, tp1, tp2
         struct_sl = (
             fact.support_levels[0] * 0.998
             if fact.support_levels and fact.support_levels[0] < fact.price
@@ -97,8 +145,9 @@ class AICouncil:
         )
         sl = min(struct_sl, fact.price - atr_floor)
         risk_dist = abs(fact.price - sl)
-        tp1 = fact.price + risk_dist * 2.2
-        return sl, tp1
+        tp1 = fact.price + risk_dist * 1.0
+        tp2 = fact.price + risk_dist * 2.5
+        return sl, tp1, tp2
 
     @staticmethod
     def _build_quant_debate(
@@ -106,6 +155,7 @@ class AICouncil:
         side: Literal["LONG", "SHORT"],
         sl: float,
         tp1: float,
+        tp2: float,
     ) -> tuple[CouncilSide, CouncilSide]:
         """Build deterministic, zero-API 3-point Bull & Bear debate from live 8-Point Shield."""
         shields = fact.checklist_8pt or fact.checklist_6pt
@@ -117,8 +167,8 @@ class AICouncil:
             f"Macro Trend: MTF={fact.mtf_alignment}, BTC Leader={fact.btc_macro_bias}",
             f"Microstructure: L2 Imb={fact.orderbook_imbalance:+.1%}, CVD={fact.cvd_delta:+.2f}",
             (
-                f"Setup Geometry: Entry ${fact.price:,.4f} -> TP1 ${tp1:,.4f} "
-                f"(R:R 1:{fact.rr_ratio:.2f})"
+                f"Setup Geometry: Entry ${fact.price:,.4f} -> TP1(1.0R) ${tp1:,.4f} "
+                f"/ TP2(2.5R) ${tp2:,.4f}"
             ),
         ]
         while len(bull_args) < 3:
@@ -173,26 +223,49 @@ class AICouncil:
         emp = dossier.empirical_edge or {}
         emp_line = (
             f"{emp.get('win_rate_pct', 0)}% WR | PF {emp.get('profit_factor', 0)} | "
+            f"OOS Exp {emp.get('oos_exp_pct', 0):+}% | "
             f"MC P95 DD {emp.get('mc_p95_dd_pct', 0)}% ({emp.get('tier', dossier.pair_edge_tier)})"
         )
+        vp = dossier.volume_profile or fact.volume_profile or {}
+        vp_line = (
+            f"POC ${vp.get('poc', 0):,.4f} | VAH ${vp.get('vah', 0):,.4f} | "
+            f"VAL ${vp.get('val', 0):,.4f}"
+            if vp.get("poc")
+            else "N/A"
+        )
+        fvgs = dossier.fvg_zones or fact.fvg_zones or []
+        fvg_line = (
+            f"{fvgs[0]['type']} FVG (${fvgs[0]['bottom']:,.4f} - ${fvgs[0]['top']:,.4f})"
+            if fvgs
+            else "None nearby"
+        )
+        corr_val = (
+            dossier.btc_correlation
+            if dossier.btc_correlation is not None
+            else fact.btc_correlation
+        )
+        corr_str = f"{corr_val:+.2f}" if corr_val is not None else "N/A"
         return (
-            "You are my Institutional Crypto Chief Risk Judge. Audit this live ApexQuantLab v7.1 "
+            "You are my Institutional Crypto Chief Risk Judge. Audit this live ApexQuantLab v8.0 "
             "setup strictly objectively (never force a trade; capital preservation first).\n\n"
-            f"PAIR: {dossier.symbol} ({dossier.pair_edge_tier}) | PRICE: ${fact.price:,.4f}\n"
+            f"PAIR: {dossier.symbol} ({dossier.pair_edge_tier}) | PRICE: ${fact.price:,.4f} | "
+            f"72H BTC CORR: {corr_str}\n"
             f"GRADE: {dossier.setup_grade} | SCORE: {dossier.confluence_score:.1f}/100 | "
             f"MTF: {fact.mtf_alignment} | BTC LEADER: {fact.btc_macro_bias}\n"
             f"SYSTEM VERDICT: {dossier.verdict} (Side: {dossier.side})\n"
             f"LEVELS: Entry ${dossier.entry_price:,.4f} | SL ${dossier.stop_loss:,.4f} | "
-            f"TP1 (1.0R BE) ${dossier.take_profit_1:,.4f} | "
-            f"TP2 ${dossier.take_profit_2 or 0.0:,.4f} | R:R 1:{dossier.rr_ratio:.2f}\n"
+            f"TP1 (1.0R -> 50% + BE+) ${dossier.take_profit_1:,.4f} | "
+            f"TP2 (2.5R Runner) ${dossier.take_profit_2 or 0.0:,.4f} | "
+            f"R:R 1:{dossier.rr_ratio:.2f}\n"
+            f"VOLUME PROFILE & FVG: {vp_line} | Nearest FVG: {fvg_line}\n"
             f"SMART MONEY: L2 Imb={fact.orderbook_imbalance:+.1%} | CVD={fact.cvd_delta:+.2f} | "
             f"OI 1h={fact.oi_delta_pct:+.2%} | Retail Long={fact.retail_long_ratio:.1%} | "
             f"Bin/Byb Basis={fact.exchange_basis_pct:+.2%}\n"
-            f"6M S+ EMPIRICAL EDGE: {emp_line}\n\n"
+            f"AUDITED 6M S+ EDGE: {emp_line}\n\n"
             f"8-POINT SHIELD ({passed_n}/{len(shields)} PASSED):\n{shield_lines}\n\n"
             f"ACTION PLAN: {dossier.trigger_plan}\n\n"
             "Respond concisely in 5 lines:\n"
-            "1. Final Decision: GO LONG / GO SHORT / WAIT / TRAP — AVOID\n"
+            "1. Final Decision: GO LONG / GO SHORT / ARM @ TRIGGER / WAIT / TRAP — AVOID\n"
             "2. Strongest Edge (1 line)\n"
             "3. Biggest Hidden Trap (1 line)\n"
             "4. Exact Trigger & Invalidation Price\n"
@@ -206,6 +279,8 @@ class AICouncil:
         current_open_risk_pct: float = 0.0,
         same_direction_risk_pct: float = 0.0,
         open_symbols: set[str] | None = None,
+        pair_correlations: dict[str, float] | None = None,
+        open_same_side_risk_by_symbol: dict[str, float] | None = None,
     ) -> TradeDossier:
         score_bars = self._score_bars(fact)
         inferred_side: Literal["LONG", "SHORT"] = (
@@ -213,71 +288,27 @@ class AICouncil:
             if (fact.recommended_side == "SHORT" or fact.mtf_alignment == "ALIGNED_BEAR")
             else "LONG"
         )
-        default_sl, default_tp1 = self._default_levels(fact, inferred_side)
-        default_tp2 = (
-            fact.price - abs(default_sl - fact.price) * 3.5
-            if inferred_side == "SHORT"
-            else fact.price + abs(fact.price - default_sl) * 3.5
-        )
+        default_sl, default_tp1, default_tp2 = self._default_levels(fact, inferred_side)
         quant_bull, quant_bear = self._build_quant_debate(
-            fact, inferred_side, round(default_sl, 4), round(default_tp1, 4)
+            fact, inferred_side, round(default_sl, 4), round(default_tp1, 4), round(default_tp2, 4)
         )
 
-        # Proven 6-month S+ ULTRA empirical audit edge per pair (reports/backtest_v7_s_plus.md)
-        empirical_map: dict[str, dict[str, Any]] = {
-            "BTC/USDT": {
-                "win_rate_pct": 61.5,
-                "profit_factor": 1.07,
-                "oos_exp_pct": 0.590,
-                "mc_p95_dd_pct": -4.40,
-                "trades": 13,
-                "tier": "TIER_1",
-            },
-            "ETH/USDT": {
-                "win_rate_pct": 88.9,
-                "profit_factor": 6.17,
-                "oos_exp_pct": 0.685,
-                "mc_p95_dd_pct": -1.75,
-                "trades": 9,
-                "tier": "TIER_1",
-            },
-            "SOL/USDT": {
-                "win_rate_pct": 71.4,
-                "profit_factor": 1.77,
-                "oos_exp_pct": 0.266,
-                "mc_p95_dd_pct": -2.50,
-                "trades": 7,
-                "tier": "TIER_1",
-            },
-            "BNB/USDT": {
-                "win_rate_pct": 100.0,
-                "profit_factor": 2.99,
-                "oos_exp_pct": 0.560,
-                "mc_p95_dd_pct": 0.00,
-                "trades": 4,
-                "tier": "TIER_1",
-            },
-            "XRP/USDT": {
-                "win_rate_pct": 42.9,
-                "profit_factor": 0.49,
-                "oos_exp_pct": 0.196,
-                "mc_p95_dd_pct": -4.73,
-                "trades": 7,
-                "tier": "CAUTION",
-            },
-        }
-        emp_edge = empirical_map.get(
+        audited_map = load_empirical_edge_map() or _FALLBACK_EMPIRICAL_MAP
+        emp_edge = audited_map.get(
             fact.symbol,
-            {
-                "win_rate_pct": 70.0,
-                "profit_factor": 2.05,
-                "oos_wr_pct": 87.5,
-                "mc_p95_dd_pct": -4.50,
-                "trades": 40,
-                "tier": fact.pair_edge_tier,
-            },
+            _FALLBACK_EMPIRICAL_MAP.get(
+                fact.symbol,
+                {
+                    "win_rate_pct": 0.0,
+                    "profit_factor": 0.0,
+                    "oos_exp_pct": 0.0,
+                    "mc_p95_dd_pct": 0.0,
+                    "trades": 0,
+                    "tier": fact.pair_edge_tier,
+                },
+            ),
         )
-        v6_meta: dict[str, Any] = {
+        v8_meta: dict[str, Any] = {
             "setup_grade": fact.setup_grade,
             "trigger_price": fact.trigger_price,
             "trigger_distance_pct": fact.trigger_distance_pct,
@@ -286,6 +317,9 @@ class AICouncil:
             "checklist_6pt": fact.checklist_6pt,
             "checklist_8pt": fact.checklist_8pt,
             "empirical_edge": emp_edge,
+            "volume_profile": fact.volume_profile,
+            "fvg_zones": fact.fvg_zones,
+            "btc_correlation": fact.btc_correlation,
         }
 
         # High-Selectivity Abstention Gate: refuse to waste LLM calls or force low-edge trades
@@ -294,7 +328,7 @@ class AICouncil:
                 equity_usd=equity_usd,
                 entry_price=fact.price,
                 stop_loss=default_sl,
-                take_profit=default_tp1,
+                take_profit=default_tp2,
                 spread_pct=fact.spread_pct,
                 funding_rate=fact.funding_rate,
                 side=inferred_side,
@@ -303,6 +337,8 @@ class AICouncil:
                 symbol=fact.symbol,
                 open_symbols=open_symbols,
                 macro_event_override=fact.macro_event_active,
+                pair_correlations=pair_correlations,
+                open_same_side_risk_by_symbol=open_same_side_risk_by_symbol,
             )
             return TradeDossier(
                 symbol=fact.symbol,
@@ -316,7 +352,7 @@ class AICouncil:
                 stop_loss=round(default_sl, 4),
                 take_profit_1=round(default_tp1, 4),
                 take_profit_2=round(max(0.0, default_tp2), 4),
-                rr_ratio=round(fact.rr_ratio, 2),
+                rr_ratio=2.5,
                 why_it_works=list(quant_bull.arguments),
                 key_risks=list(fact.confluence_reasons),
                 summary=(
@@ -328,7 +364,7 @@ class AICouncil:
                 bear_case=quant_bear,
                 risk_verdict=risk_verdict,
                 ai_status="CONFLUENCE_ABSTAINED",
-                **v6_meta,
+                **v8_meta,
             )
 
         fact_json = fact.model_dump_json()
@@ -357,7 +393,7 @@ class AICouncil:
                 equity_usd=equity_usd,
                 entry_price=fact.price,
                 stop_loss=default_sl,
-                take_profit=default_tp1,
+                take_profit=default_tp2,
                 spread_pct=fact.spread_pct,
                 funding_rate=fact.funding_rate,
                 side=inferred_side,
@@ -366,6 +402,8 @@ class AICouncil:
                 symbol=fact.symbol,
                 open_symbols=open_symbols,
                 macro_event_override=fact.macro_event_active,
+                pair_correlations=pair_correlations,
+                open_same_side_risk_by_symbol=open_same_side_risk_by_symbol,
             )
             # Zero-API Deterministic Quant Bull/Bear Council when no paid API key is configured
             if fact.confluence_passed and risk_verdict.approved and fact.recommended_side != "NONE":
@@ -384,7 +422,7 @@ class AICouncil:
                     stop_loss=round(default_sl, 4),
                     take_profit_1=round(default_tp1, 4),
                     take_profit_2=round(max(0.0, default_tp2), 4),
-                    rr_ratio=2.2,
+                    rr_ratio=2.5,
                     why_it_works=list(quant_bull.arguments),
                     key_risks=[
                         (
@@ -401,7 +439,7 @@ class AICouncil:
                     bear_case=quant_bear,
                     risk_verdict=risk_verdict,
                     ai_status=exc.status,
-                    **v6_meta,
+                    **v8_meta,
                 )
 
             return TradeDossier(
@@ -416,7 +454,7 @@ class AICouncil:
                 stop_loss=round(default_sl, 4),
                 take_profit_1=round(default_tp1, 4),
                 take_profit_2=round(max(0.0, default_tp2), 4),
-                rr_ratio=round(fact.rr_ratio, 2),
+                rr_ratio=2.5,
                 why_it_works=list(quant_bull.arguments),
                 key_risks=list(quant_bear.arguments),
                 summary=f"WAIT — Zero-API Quant Council ({exc.status})",
@@ -425,7 +463,7 @@ class AICouncil:
                 bear_case=quant_bear,
                 risk_verdict=risk_verdict,
                 ai_status=exc.status,
-                **v6_meta,
+                **v8_meta,
             )
 
         judge_side: Literal["LONG", "SHORT"] = (
@@ -433,11 +471,12 @@ class AICouncil:
             if (judge.verdict == "A+ SHORT ZONE" or judge.stop_loss > judge.entry_price)
             else "LONG"
         )
+        risk_tp = judge.take_profit_2 if judge.take_profit_2 is not None else judge.take_profit_1
         risk_verdict = self.risk_engine.evaluate(
             equity_usd=equity_usd,
             entry_price=judge.entry_price,
             stop_loss=judge.stop_loss,
-            take_profit=judge.take_profit_1,
+            take_profit=risk_tp,
             spread_pct=fact.spread_pct,
             funding_rate=fact.funding_rate,
             side=judge_side,
@@ -446,6 +485,8 @@ class AICouncil:
             symbol=fact.symbol,
             open_symbols=open_symbols,
             macro_event_override=fact.macro_event_active,
+            pair_correlations=pair_correlations,
+            open_same_side_risk_by_symbol=open_same_side_risk_by_symbol,
         )
 
         # Hard Invariant #2: AI can NEVER override risk_engine.py
@@ -465,11 +506,7 @@ class AICouncil:
             summary = f"VETOED by RiskEngine ({', '.join(risk_verdict.vetoes)}). {summary}"
 
         risk_dist = abs(judge.entry_price - judge.stop_loss)
-        rr = (
-            round(abs(judge.take_profit_1 - judge.entry_price) / risk_dist, 2)
-            if risk_dist
-            else 0.0
-        )
+        rr = round(abs(risk_tp - judge.entry_price) / risk_dist, 2) if risk_dist else 0.0
 
         raw_conf = judge.confidence if risk_verdict.approved else min(judge.confidence, 35)
         cal_conf = (
@@ -499,5 +536,5 @@ class AICouncil:
             bear_case=bear_case,
             risk_verdict=risk_verdict,
             ai_status="ACTIVE",
-            **v6_meta,
+            **v8_meta,
         )

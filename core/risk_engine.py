@@ -176,6 +176,9 @@ class RiskEngine:
         requested_risk_pct: float | None = None,
         now_utc: datetime | None = None,
         macro_event_override: bool | None = None,
+        pair_correlations: dict[str, float] | None = None,
+        open_same_side_risk_by_symbol: dict[str, float] | None = None,
+        max_correlated_cluster_risk_pct: float = 0.015,
     ) -> RiskVerdict:
         vetoes: list[str] = []
 
@@ -222,6 +225,18 @@ class RiskEngine:
             same_direction_risk_pct + risk_pct > max_same_direction_risk_pct + 1e-9
         ):
             vetoes.append("VETO_CORRELATED_EXPOSURE")
+
+        if pair_correlations and open_same_side_risk_by_symbol:
+            corr_peers_risk = sum(
+                float(r)
+                for sym_open, r in open_same_side_risk_by_symbol.items()
+                if sym_open != symbol and float(pair_correlations.get(sym_open, 0.0)) >= 0.82
+            )
+            if (
+                corr_peers_risk > 0
+                and (risk_pct + corr_peers_risk) > max_correlated_cluster_risk_pct + 1e-9
+            ):
+                vetoes.append("VETO_HIGH_CORRELATION_CLUSTER")
 
         if vetoes or equity_usd <= 0 or risk_dist <= 0 or entry_price <= 0:
             return RiskVerdict(

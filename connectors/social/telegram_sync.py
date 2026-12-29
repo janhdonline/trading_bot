@@ -51,18 +51,21 @@ class TelegramSync:
         tp1: float,
         rr_ratio: float,
         confluence_score: float,
+        tp2: float | None = None,
     ) -> dict[str, Any]:
         """Send an interactive Co-Pilot alert with 1-tap Approve / Reject buttons."""
+        tp2_part = f" | TP2: <code>{tp2}</code>" if tp2 else ""
         text = (
-            f"<b>[{verdict}] {symbol}</b> (DEMO)\n"
+            f"<b>[{verdict}] {symbol}</b> (DEMO v8.0)\n"
             f"Confluence: <b>{confluence_score:.1f}/100</b> | R:R: <b>1:{rr_ratio:.2f}</b>\n"
-            f"Entry: <code>{entry}</code> | SL: <code>{stop_loss}</code> | TP1: <code>{tp1}</code>"
+            f"Entry: <code>{entry}</code> | SL: <code>{stop_loss}</code> | "
+            f"TP1: <code>{tp1}</code>{tp2_part}"
         )
         markup = {
             "inline_keyboard": [
                 [
-                    {"text": "✅ Approve Demo Trade", "callback_data": f"approve:{dossier_id}"},
-                    {"text": "❌ Reject & Shadow", "callback_data": f"reject:{dossier_id}"},
+                    {"text": "Approve Demo Trade", "callback_data": f"approve:{dossier_id}"},
+                    {"text": "Reject & Shadow", "callback_data": f"reject:{dossier_id}"},
                 ]
             ]
         }
@@ -77,8 +80,11 @@ class TelegramSync:
         get_positions_fn: Callable[[], str],
         trigger_kill_fn: Callable[[], str],
         on_decision_fn: Callable[[str, str], str],
+        get_scan10_fn: Callable[[], Any] | None = None,
+        get_orders_fn: Callable[[], str] | None = None,
+        lock_be_fn: Callable[[], str] | None = None,
     ) -> dict[str, Any]:
-        """Authorize sender chat_id and dispatch /status, /scan, /positions, /kill, or callbacks."""
+        """Authorize sender chat_id and dispatch v8.0 Telegram commands & callbacks."""
         cb = update.get("callback_query")
         if cb:
             sender_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
@@ -99,17 +105,24 @@ class TelegramSync:
             return {"ok": False, "error": "Unauthorized chat_id"}
 
         text = str(msg.get("text", "")).strip()
-        cmd = text.split()[0].lower() if text else ""
+        cmd = text.split()[0].lower().split("@")[0] if text else ""
         if cmd == "/status":
             reply = get_status_fn()
         elif cmd == "/scan":
             reply = get_scan_fn()
+        elif cmd == "/scan10":
+            raw_res = get_scan10_fn() if get_scan10_fn is not None else get_scan_fn()
+            reply = await raw_res if asyncio.iscoroutine(raw_res) else str(raw_res)
         elif cmd == "/positions":
             reply = get_positions_fn()
+        elif cmd == "/orders":
+            reply = get_orders_fn() if get_orders_fn is not None else "No armed trigger orders."
+        elif cmd == "/be":
+            reply = lock_be_fn() if lock_be_fn is not None else "No open positions to lock BE."
         elif cmd == "/kill":
             reply = trigger_kill_fn()
         else:
-            reply = "Commands: /status, /scan, /positions, /kill"
+            reply = "Commands: /status, /scan, /scan10, /positions, /orders, /be, /kill"
 
         await self.send_alert(reply)
         return {"ok": True, "command": cmd, "reply": reply}
@@ -139,6 +152,9 @@ class TelegramSync:
         get_positions_fn: Callable[[], str],
         trigger_kill_fn: Callable[[], str],
         on_decision_fn: Callable[[str, str], str],
+        get_scan10_fn: Callable[[], Any] | None = None,
+        get_orders_fn: Callable[[], str] | None = None,
+        lock_be_fn: Callable[[], str] | None = None,
         poll_sleep_sec: float = 2.0,
     ) -> None:
         """Continuously poll Telegram getUpdates while bot_token is configured."""
@@ -160,6 +176,9 @@ class TelegramSync:
                         get_positions_fn=get_positions_fn,
                         trigger_kill_fn=trigger_kill_fn,
                         on_decision_fn=on_decision_fn,
+                        get_scan10_fn=get_scan10_fn,
+                        get_orders_fn=get_orders_fn,
+                        lock_be_fn=lock_be_fn,
                     )
             except asyncio.CancelledError:
                 raise

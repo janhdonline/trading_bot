@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel
 
-from connectors.llm.universal_llm import mask_secret
+from connectors.llm.universal_llm import derive_fernet_key, mask_secret
 
 
 class IntegrationSettings(BaseModel):
@@ -26,21 +25,32 @@ class IntegrationsStore:
         self,
         config_path: str | Path = "shared_state/integrations_enc.json",
         master_key: str | None = None,
+        state_store: Any = None,
     ) -> None:
         self.config_path = Path(config_path)
-        self._master_key = master_key or os.environ.get("SETTINGS_MASTER_KEY", "")
+        self._master_key = master_key
+        self.state_store = state_store
         self.settings: IntegrationSettings = self._load()
 
     def _fernet(self) -> Fernet:
-        if not self._master_key:
-            raise ValueError("SETTINGS_MASTER_KEY is not set")
-        return Fernet(self._master_key.encode("utf-8"))
+        return Fernet(derive_fernet_key(self._master_key))
 
     def _load(self) -> IntegrationSettings:
-        if not self.config_path.exists():
+        raw_text: str | None = None
+        if self.config_path.exists():
+            raw_text = self.config_path.read_text(encoding="utf-8")
+        elif self.state_store is not None and hasattr(self.state_store, "get_system_state"):
+            raw_text = self.state_store.get_system_state("integrations_enc")
+            if raw_text:
+                try:
+                    self.config_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.config_path.write_text(raw_text, encoding="utf-8")
+                except Exception:
+                    pass
+        if not raw_text:
             return IntegrationSettings()
         try:
-            wrapper = json.loads(self.config_path.read_text(encoding="utf-8"))
+            wrapper = json.loads(raw_text)
             raw = self._fernet().decrypt(wrapper["ciphertext"].encode("utf-8")).decode("utf-8")
             return IntegrationSettings(**json.loads(raw))
         except (InvalidToken, ValueError, KeyError):
@@ -49,10 +59,10 @@ class IntegrationsStore:
     def save_and_reload(self, settings: IntegrationSettings) -> dict[str, Any]:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         ciphertext = self._fernet().encrypt(settings.model_dump_json().encode("utf-8")).decode()
-        self.config_path.write_text(
-            json.dumps({"v": 1, "ciphertext": ciphertext}, indent=2),
-            encoding="utf-8",
-        )
+        wrapper_json = json.dumps({"v": 1, "ciphertext": ciphertext}, indent=2)
+        self.config_path.write_text(wrapper_json, encoding="utf-8")
+        if self.state_store is not None and hasattr(self.state_store, "set_system_state"):
+            self.state_store.set_system_state("integrations_enc", wrapper_json)
         self.settings = self._load()
         return self.get_masked()
 

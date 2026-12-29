@@ -149,7 +149,13 @@ class FirestoreSync:
 
     def restore_into_sqlite(self, db_path: str | Path) -> dict[str, int]:
         """Hydrate local SQLite from Firestore on cold start. Safe no-op if disabled/offline."""
-        counts = {"system_state": 0, "demo_positions": 0, "trade_journal": 0, "price_alerts": 0}
+        counts = {
+            "system_state": 0,
+            "demo_positions": 0,
+            "trade_journal": 0,
+            "price_alerts": 0,
+            "pending_orders": 0,
+        }
         if not self.enabled:
             return counts
         init_db(db_path)
@@ -158,6 +164,7 @@ class FirestoreSync:
         pos_docs = self.list_docs("demo_positions")
         journal_docs = self.list_docs("trade_journal")
         alert_docs = self.list_docs("price_alerts")
+        order_docs = self.list_docs("pending_orders")
 
         with db_session(db_path) as conn:
             for d in state_docs:
@@ -180,8 +187,8 @@ class FirestoreSync:
                     INSERT OR REPLACE INTO demo_positions (
                         id, symbol, side, entry_price, stop_loss, take_profit_1,
                         take_profit_2, tp1_hit, qty, notional_usd, risk_usd, risk_pct,
-                        status, exit_price, realized_pnl_usd, opened_at, closed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        status, exit_price, realized_pnl_usd, fees_paid_usd, opened_at, closed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(d["id"]),
@@ -199,6 +206,7 @@ class FirestoreSync:
                         str(d.get("status") or "OPEN"),
                         float(d["exit_price"]) if d.get("exit_price") is not None else None,
                         float(d.get("realized_pnl_usd") or 0.0),
+                        float(d.get("fees_paid_usd") or 0.0),
                         str(d.get("opened_at") or ""),
                         str(d["closed_at"]) if d.get("closed_at") is not None else None,
                     ),
@@ -211,17 +219,18 @@ class FirestoreSync:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO trade_journal (
-                        id, symbol, verdict, status, regime,
+                        id, symbol, verdict, side, status, regime,
                         entry_price, stop_loss, take_profit_1, rr_ratio,
                         position_size_usd, risk_amount_usd, confidence,
-                        summary, outcome_1h_pct, outcome_6h_pct, outcome_24h_pct,
-                        autopsy_lesson, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        summary, plugin_votes_json, outcome_1h_pct, outcome_6h_pct,
+                        outcome_24h_pct, autopsy_lesson, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(d["id"]),
                         str(d["symbol"]),
                         str(d.get("verdict") or "WAIT"),
+                        str(d.get("side") or "NONE"),
                         str(d.get("status") or "APPROVED_DEMO"),
                         str(d.get("regime") or "UNKNOWN"),
                         float(d.get("entry_price") or 0.0),
@@ -232,6 +241,11 @@ class FirestoreSync:
                         float(d.get("risk_amount_usd") or 0.0),
                         int(d.get("confidence") or 0),
                         str(d.get("summary") or ""),
+                        (
+                            str(d["plugin_votes_json"])
+                            if d.get("plugin_votes_json") is not None
+                            else None
+                        ),
                         float(d["outcome_1h_pct"]) if d.get("outcome_1h_pct") is not None else None,
                         float(d["outcome_6h_pct"]) if d.get("outcome_6h_pct") is not None else None,
                         (
@@ -267,5 +281,36 @@ class FirestoreSync:
                     ),
                 )
                 counts["price_alerts"] += 1
+
+            for d in order_docs:
+                if not d.get("id") or not d.get("symbol"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO pending_orders (
+                        id, symbol, side, trigger_condition, trigger_price,
+                        stop_loss, take_profit_1, take_profit_2, invalidation_price,
+                        equity_usd, risk_pct, status, note, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(d["id"]),
+                        str(d["symbol"]),
+                        str(d.get("side") or "LONG"),
+                        str(d.get("trigger_condition") or "BELOW"),
+                        float(d.get("trigger_price") or 0.0),
+                        float(d.get("stop_loss") or 0.0),
+                        float(d.get("take_profit_1") or 0.0),
+                        float(d["take_profit_2"]) if d.get("take_profit_2") is not None else None,
+                        float(d.get("invalidation_price") or 0.0),
+                        float(d.get("equity_usd") or 10000.0),
+                        float(d.get("risk_pct") or 0.005),
+                        str(d.get("status") or "ARMED"),
+                        str(d.get("note") or ""),
+                        str(d.get("created_at") or ""),
+                        str(d.get("updated_at") or d.get("created_at") or ""),
+                    ),
+                )
+                counts["pending_orders"] += 1
 
         return counts

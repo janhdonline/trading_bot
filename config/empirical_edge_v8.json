@@ -1,0 +1,131 @@
+{
+  "version": "8.0.0",
+  "generated_at_utc": "2026-12-25T13:39:16.886855+00:00",
+  "strategy": "s_plus_ultra",
+  "total_candles_tested": 43000,
+  "fee_pct_per_side": 0.0006,
+  "slippage_pct_per_side": 0.0003,
+  "monte_carlo_iterations": 500,
+  "pairs": {
+    "BTC/USDT": {
+      "win_rate_pct": 61.5,
+      "oos_wr_pct": 100.0,
+      "profit_factor": 1.07,
+      "oos_exp_pct": 0.59,
+      "mc_p95_dd_pct": -4.4,
+      "trades": 13,
+      "oos_trades": 4,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10022.92,
+      "tier": "TIER_1"
+    },
+    "ETH/USDT": {
+      "win_rate_pct": 88.9,
+      "oos_wr_pct": 100.0,
+      "profit_factor": 6.17,
+      "oos_exp_pct": 0.685,
+      "mc_p95_dd_pct": -1.75,
+      "trades": 9,
+      "oos_trades": 3,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10463.54,
+      "tier": "TIER_1"
+    },
+    "SOL/USDT": {
+      "win_rate_pct": 71.4,
+      "oos_wr_pct": 66.7,
+      "profit_factor": 1.77,
+      "oos_exp_pct": 0.266,
+      "mc_p95_dd_pct": -2.5,
+      "trades": 7,
+      "oos_trades": 3,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10125.54,
+      "tier": "TIER_1"
+    },
+    "BNB/USDT": {
+      "win_rate_pct": 100.0,
+      "oos_wr_pct": 100.0,
+      "profit_factor": 2.99,
+      "oos_exp_pct": 0.56,
+      "mc_p95_dd_pct": 0.0,
+      "trades": 4,
+      "oos_trades": 2,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10302.2,
+      "tier": "TIER_1"
+    },
+    "XRP/USDT": {
+      "win_rate_pct": 42.9,
+      "oos_wr_pct": 75.0,
+      "profit_factor": 0.49,
+      "oos_exp_pct": 0.196,
+      "mc_p95_dd_pct": -4.73,
+      "trades": 7,
+      "oos_trades": 4,
+      "bars_tested": 4300,
+      "ending_equity_usd": 9830.15,
+      "tier": "CAUTION"
+    },
+    "AVAX/USDT": {
+      "win_rate_pct": 75.0,
+      "oos_wr_pct": 100.0,
+      "profit_factor": 2.06,
+      "oos_exp_pct": 0.58,
+      "mc_p95_dd_pct": -2.46,
+      "trades": 8,
+      "oos_trades": 3,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10174.88,
+      "tier": "TIER_1"
+    },
+    "LINK/USDT": {
+      "win_rate_pct": 25.0,
+      "oos_wr_pct": 0.0,
+      "profit_factor": 0.24,
+      "oos_exp_pct": -0.8,
+      "mc_p95_dd_pct": -3.16,
+      "trades": 4,
+      "oos_trades": 1,
+      "bars_tested": 4300,
+      "ending_equity_usd": 9818.85,
+      "tier": "CAUTION"
+    },
+    "SUI/USDT": {
+      "win_rate_pct": 66.7,
+      "oos_wr_pct": 66.7,
+      "profit_factor": 1.22,
+      "oos_exp_pct": 0.176,
+      "mc_p95_dd_pct": -2.4,
+      "trades": 6,
+      "oos_trades": 3,
+      "bars_tested": 4300,
+      "ending_equity_usd": 10033.39,
+      "tier": "TIER_1"
+    },
+    "DOGE/USDT": {
+      "win_rate_pct": 33.3,
+      "oos_wr_pct": 50.0,
+      "profit_factor": 0.28,
+      "oos_exp_pct": -0.172,
+      "mc_p95_dd_pct": -4.83,
+      "trades": 6,
+      "oos_trades": 4,
+      "bars_tested": 4300,
+      "ending_equity_usd": 9765.42,
+      "tier": "CAUTION"
+    },
+    "ADA/USDT": {
+      "win_rate_pct": 42.9,
+      "oos_wr_pct": 60.0,
+      "profit_factor": 0.59,
+      "oos_exp_pct": 0.056,
+      "mc_p95_dd_pct": -4.22,
+      "trades": 7,
+      "oos_trades": 5,
+      "bars_tested": 4300,
+      "ending_equity_usd": 9865.39,
+      "tier": "CAUTION"
+    }
+  }
+}

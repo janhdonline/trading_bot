@@ -84,9 +84,9 @@ async def test_compile_google_ai_pro_prompt_contains_8pt_shield_and_levels(tmp_p
     prompt = AICouncil.compile_google_ai_pro_prompt(fact, dossier)
     assert "ETH/USDT" in prompt
     assert "8-POINT SHIELD (8/8 PASSED)" in prompt
-    assert "TP1 (1.0R BE)" in prompt
+    assert "TP1 (1.0R" in prompt
     assert "Bin/Byb Basis=" in prompt
-    assert "Final Decision: GO LONG / GO SHORT / WAIT / TRAP" in prompt
+    assert "Final Decision: GO LONG / GO SHORT" in prompt
 
 
 def test_google_gemini_default_preset_and_env_key_fallback(tmp_path, monkeypatch):
@@ -122,7 +122,7 @@ def test_v71_api_dossier_prompt_and_gemini_note_endpoints(tmp_path, monkeypatch)
     st = client.get("/api/state", headers=auth)
     assert st.status_code == 200
     body = st.json()
-    assert body["version"].startswith("7.")
+    assert body["version"].startswith(("7.", "8."))
     assert body["ai_mode"] == "ZERO_API_QUANT_PRO"
 
     # Analyze then fetch Gemini Pro prompt

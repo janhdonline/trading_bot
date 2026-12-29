@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from core.schemas import PluginSignal
@@ -16,6 +18,39 @@ DEFAULT_WEIGHTS: dict[str, float] = {
 
 
 TIER_1_EDGE_PAIRS = {"BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT"}
+_EMPIRICAL_EDGE_PATH = Path(__file__).resolve().parents[1] / "config" / "empirical_edge_v8.json"
+_EMPIRICAL_CACHE: dict[str, Any] = {"mtime": -1.0, "pairs": {}}
+
+
+def load_empirical_edge_map(path: str | Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load audited 10-pair Walk-Forward OOS empirical edge stats from JSON."""
+    target = Path(path) if path is not None else _EMPIRICAL_EDGE_PATH
+    if not target.exists():
+        return {}
+    try:
+        mtime = target.stat().st_mtime
+        if path is None and _EMPIRICAL_CACHE["mtime"] == mtime and _EMPIRICAL_CACHE["pairs"]:
+            return dict(_EMPIRICAL_CACHE["pairs"])
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        pairs = raw.get("pairs", raw) if isinstance(raw, dict) else {}
+        clean = {str(k): dict(v) for k, v in pairs.items() if isinstance(v, dict)}
+        if path is None:
+            _EMPIRICAL_CACHE["mtime"] = mtime
+            _EMPIRICAL_CACHE["pairs"] = clean
+        return clean
+    except Exception:
+        return {}
+
+
+def get_pair_edge_tier(symbol: str) -> Literal["TIER_1", "CAUTION"]:
+    """Return unified TIER_1 vs CAUTION edge classification across all 10 supported pairs."""
+    if not symbol:
+        return "TIER_1"
+    emp = load_empirical_edge_map()
+    if symbol in emp:
+        tier = str(emp[symbol].get("tier", "TIER_1")).upper()
+        return "CAUTION" if tier == "CAUTION" else "TIER_1"
+    return "TIER_1" if symbol in TIER_1_EDGE_PAIRS else "CAUTION"
 
 
 @dataclass(frozen=True)
@@ -37,7 +72,7 @@ class ConfluenceResult:
 
 
 class ConfluenceGate:
-    """v7.0 Apex S+ Precision Gate: BTC Leader + HTF Stack + Basis Guard + 8-Pt Shield."""
+    """v8.0 Apex S+ Precision Gate: BTC Leader + 4-TF Stack + Basis Guard + 8-Pt Shield."""
 
     def __init__(
         self,
@@ -58,9 +93,7 @@ class ConfluenceGate:
         btc_macro_bias: str = "NEUTRAL",
         exchange_basis_pct: float = 0.0,
     ) -> ConfluenceResult:
-        pair_edge_tier: Literal["TIER_1", "CAUTION"] = (
-            "TIER_1" if (not symbol or symbol in TIER_1_EDGE_PAIRS) else "CAUTION"
-        )
+        pair_edge_tier: Literal["TIER_1", "CAUTION"] = get_pair_edge_tier(symbol)
         ok_signals = [s for s in signals if s.ok]
         if not ok_signals:
             return ConfluenceResult(
@@ -139,7 +172,7 @@ class ConfluenceGate:
 
         long_aligned = sum(1 for s in ok_signals if s.bias == "BULLISH" and s.score >= 60.0)
         short_aligned = sum(
-            1 for s in ok_signals if s.bias == "BEARISH" and (s.score <= 40.0 or s.score >= 60.0)
+            1 for s in ok_signals if s.bias == "BEARISH" and (s.score <= 48.0 or s.score >= 60.0)
         )
 
         is_alt = bool(symbol) and symbol != "BTC/USDT"

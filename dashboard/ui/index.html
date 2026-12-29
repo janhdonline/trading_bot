@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>ApexQuantLab v7.3 — Mobile PWA · Live Alerts · Pro Charts</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v7.3 — Installable Mobile PWA, Autonomous S+ Alert Radar, 3-Tier Live Charts & Google AI Pro Ready (Paper/Demo Mode)" />
+  <title>ApexQuantLab v8.0 — Institutional MTF · Smart Execution · Pro Charts</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v8.0 — 4-TF SMC Volume Profile & FVG, Armed Conditional Trigger Orders, 72h Correlation Guard & Google AI Pro Ready (Paper/Demo Mode)" />
   <meta name="theme-color" content="#020617" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -31,6 +31,8 @@
       --green-soft: rgba(34, 197, 94, 0.15);
       --red: #ef4444;
       --red-soft: rgba(239, 68, 68, 0.15);
+      --cyan: #06b6d4;
+      --cyan-soft: rgba(6, 182, 212, 0.16);
       --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
       --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       --radius-sm: 6px;
@@ -58,6 +60,7 @@
     .pos { color: var(--green); }
     .neg { color: var(--red); }
     .gold-txt { color: var(--gold); }
+    .cyan-txt { color: var(--cyan); }
     .ico { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
     .ico-sm { width: 14px; height: 14px; }
     .ico-nav { width: 20px; height: 20px; }
@@ -93,6 +96,13 @@
     .tag.red { background: var(--red-soft); color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
     .tag.gold { background: var(--gold-soft); color: #fcd34d; border-color: rgba(245, 158, 11, 0.48); }
     .tag.blue { background: var(--blue-soft); color: #93c5fd; border-color: rgba(59, 130, 246, 0.4); }
+    .tag.cyan { background: var(--cyan-soft); color: #67e8f9; border-color: rgba(6, 182, 212, 0.45); }
+    .corr-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .corr-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px;
+      border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+      font-size: 11px;
+    }
 
     .heat-box { display: flex; flex-direction: column; gap: 3px; min-width: 155px; }
     .heat-top { display: flex; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 600; }
@@ -474,7 +484,7 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         </span>
         <h1>ApexQuantLab</h1>
-        <span class="tag gold">v7.3 S+</span>
+        <span class="tag gold">v8.0 S+</span>
         <span class="tag green">DEMO</span>
       </div>
       <div class="hero-ticker">
@@ -492,7 +502,7 @@
       <span id="btc-leader-tag" class="tag blue" title="Cross-Asset BTC Macro Leader Filter">BTC: NEUTRAL</span>
       <span id="cloud-mem-tag" class="tag" title="Persistence Layer">MEM: WAL</span>
       <span id="acct-tag" class="tag mono" title="Live Demo Equity & Daily PnL (-2.0% Auto Kill-Switch)">EQ: $10,000 | DAY: +0.00%</span>
-      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Same-Dir Cap: 2.00%)">
+      <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Cluster Cap: 1.50%)">
         <div class="heat-top"><span>Portfolio Heat</span><span id="heat-label" class="mono">0.00% / 2.50%</span></div>
         <div class="heat-track"><div id="heat-fill" class="heat-fill" style="width:0%"></div></div>
       </div>
@@ -533,14 +543,18 @@
         <div class="exec-left">
           <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="width:20px;height:20px;color:var(--gold);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <div>
-            <div id="exec-headline" class="exec-title">STAY IN CASH — Tap Scan All 5 Pairs to evaluate live S+ ULTRA setups</div>
-            <div id="exec-sub" class="exec-sub">Discipline Rule: Only execute 8/8 Shield S+ ULTRA or A+ setups · Risk 0.50%–0.75% · TP1 (1.0R) moves SL to Breakeven</div>
+            <div id="exec-headline" class="exec-title">STAY IN CASH — Tap Scan Core 5 or Scan All 10 to evaluate live S+ ULTRA setups</div>
+            <div id="exec-sub" class="exec-sub">Discipline Rule: Only execute 8/8 Shield S+ ULTRA or A+ setups · Risk 0.50%–0.75% · TP1 (1.0R) moves SL to BE+ · TP2 (2.5R) Runner</div>
           </div>
         </div>
         <div class="exec-actions">
           <button class="btn sm" id="btn-scan-all" type="button">
             <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/></svg>
-            <span>Scan All 5 Pairs</span>
+            <span>Scan Core 5</span>
+          </button>
+          <button class="btn gold sm" id="btn-scan-all-10" type="button">
+            <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3"/><path d="M12 19v3"/></svg>
+            <span>Scan All 10</span>
           </button>
           <button class="btn ghost sm" id="btn-sync" type="button">
             <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
@@ -549,16 +563,16 @@
         </div>
       </div>
 
-      <!-- 5-Pair Core Opportunity Ribbon (Live Prices + 24h Sparklines) -->
+      <!-- Opportunity Ribbon (Core 5 or All 10 Live Prices + 24h Sparklines) -->
       <div class="scanner-strip" id="scanner-strip"></div>
 
-      <!-- +5 Extended High-Liquidity Alt Watchlist (10-Pair Live Universe) -->
+      <!-- +5 Extended High-Liquidity Alt Watchlist (10-Pair Live WebSocket Universe) -->
       <div class="alt-ribbon" id="alt-ribbon">
-        <span>+5 Live Alts:</span>
+        <span>+5 Live WS Alts:</span>
       </div>
 
       <div class="workspace">
-        <!-- Left Column: Pro Live Trading Charts + L2 Depth Ladder + Positions -->
+        <!-- Left Column: Pro Live Trading Charts + L2 Depth Ladder + Armed Orders + Positions -->
         <div>
           <div class="panel">
             <!-- Live 24h Market Stats & Data Freshness Strip -->
@@ -566,6 +580,8 @@
               <span id="sync-src" class="tag">LOADING</span>
               <span class="mstat">24h H/L: <strong id="stat-hl" class="mono">—</strong></span>
               <span class="mstat">24h Vol: <strong id="stat-vol" class="mono">—</strong></span>
+              <span class="mstat">VP POC: <strong id="stat-poc" class="mono cyan-txt">—</strong></span>
+              <span class="mstat">BTC Corr: <strong id="stat-corr" class="mono">—</strong></span>
               <span class="mstat">Spread: <strong id="stat-spread" class="mono">—</strong></span>
               <span class="mstat">Funding: <strong id="stat-fund" class="mono">—</strong></span>
               <span class="mstat">Close: <strong id="stat-cd" class="mono gold-txt">--:--</strong></span>
@@ -600,7 +616,7 @@
               </div>
             </div>
 
-            <!-- Row 2: TradingView-Parity Indicators & Synchronized Oscillator Sub-Pane -->
+            <!-- Row 2: TradingView-Parity Indicators, VP/FVG & Synchronized Oscillator Sub-Pane -->
             <div class="chart-toolbar-row">
               <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                 <button class="chip-toggle on" id="tog-ema20" type="button">EMA 20</button>
@@ -608,6 +624,8 @@
                 <button class="chip-toggle on" id="tog-ema200" type="button">EMA 200</button>
                 <button class="chip-toggle" id="tog-bb" type="button">BB</button>
                 <button class="chip-toggle on" id="tog-vwap" type="button">VWAP</button>
+                <button class="chip-toggle on" id="tog-vp" type="button" title="24-Bin Volume Profile POC / VAH / VAL">VP (POC)</button>
+                <button class="chip-toggle on" id="tog-fvg" type="button" title="Unmitigated Fair Value Gaps">FVG</button>
                 <button class="chip-toggle on" id="tog-sr" type="button">S/R</button>
                 <button class="chip-toggle on" id="tog-signals" type="button">Signals</button>
                 <button class="chip-toggle on" id="tog-vol" type="button">Vol</button>
@@ -670,7 +688,7 @@
                 </div>
                 <div class="tele-vals" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
                   <span>S/R Pivot: <strong id="sr-pivot-txt" class="mono">—</strong></span>
-                  <span>250-Bar EMA200: <strong class="pos mono">EXACT</strong></span>
+                  <span>VP VAH/VAL: <strong id="vp-va-txt" class="cyan-txt mono">—</strong></span>
                 </div>
               </div>
             </div>
@@ -679,8 +697,19 @@
           <div class="panel">
             <div class="panel-hdr">
               <span class="panel-title">
+                <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--cyan);"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                <span>Armed Conditional Trigger Orders (Auto-Fill &amp; Auto-Invalidate)</span>
+              </span>
+              <span id="armed-orders-count" class="tag cyan">0 Armed</span>
+            </div>
+            <div class="table-wrap" id="armed-orders-wrap"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-hdr">
+              <span class="panel-title">
                 <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-                <span>Active Demo Positions &amp; Live PnL</span>
+                <span>Active Demo Positions &amp; Live PnL (6 bps Fee Realism)</span>
               </span>
               <span id="pos-count" class="tag">0 Open</span>
             </div>
@@ -688,12 +717,12 @@
           </div>
         </div>
 
-        <!-- Right Column: v7.2 S+ ULTRA Precision Dossier -->
+        <!-- Right Column: v8.0 S+ ULTRA Precision Dossier -->
         <div class="panel">
           <div class="panel-hdr">
             <span class="panel-title">
               <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--gold);"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
-              <span>v7.3 Apex S+ Dossier</span>
+              <span>v8.0 Apex S+ Dossier</span>
             </span>
             <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
               <span id="grade-badge" class="tag">NO_TRADE</span>
@@ -713,7 +742,7 @@
             </div>
             <div class="verdict-info">
               <h2 id="verdict-title">WAIT — NO CLEAR EDGE</h2>
-              <p id="dossier-summary">Tap Deep Analyze or Scan All 5 Pairs to score all 8 institutional confirmation shields.</p>
+              <p id="dossier-summary">Tap Deep Analyze, Scan Core 5, or Scan All 10 to score all 8 institutional confirmation shields.</p>
               <div class="edge-row">
                 <span id="empirical-badge" class="tag blue mono" style="display:none;"></span>
                 <span id="trigger-dist-pill" class="tag mono" style="display:none;"></span>
@@ -734,7 +763,7 @@
           <!-- Interactive Risk & Position Sizing Calculator -->
           <div class="calc-box">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-              <span class="section-lbl" style="margin:0;">Risk &amp; Position Sizer (0.50%–1.00% | Dir Cap 2.0%)</span>
+              <span class="section-lbl" style="margin:0;">Risk &amp; Position Sizer (0.50%–1.00% | Cluster Cap 1.5%)</span>
               <div class="seg-group" id="side-group" role="group" aria-label="Trade Direction">
                 <button class="seg-btn active-long" data-side="LONG" type="button">LONG</button>
                 <button class="seg-btn" data-side="SHORT" type="button">SHORT</button>
@@ -757,7 +786,7 @@
             </div>
             <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);">
               <span>Max Loss at SL: <strong id="calc-loss" class="neg mono">—</strong></span>
-              <span>Target at TP1: <strong id="calc-profit" class="pos mono">—</strong></span>
+              <span>Target at TP2 (2.5R): <strong id="calc-profit" class="pos mono">—</strong></span>
             </div>
           </div>
 
@@ -771,6 +800,10 @@
               <span>Ask Gemini Pro</span>
             </button>
             <button class="btn green" id="btn-open-pos" type="button">Open Demo LONG</button>
+            <button class="btn" id="btn-arm-order" type="button" style="background:rgba(6,182,212,0.18);border-color:rgba(6,182,212,0.55);color:#67e8f9;">
+              <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+              <span id="arm-order-lbl">Arm @ Trigger</span>
+            </button>
             <button class="btn ghost" id="btn-alert-trigger" type="button">
               <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
               <span>Alert at Trigger</span>
@@ -896,7 +929,7 @@
 
     <section id="tab-plugins" class="tab">
       <div class="panel">
-        <div class="panel-hdr"><span class="panel-title">Plugin Store (Circuit-Breaker Isolated · Dynamic Weights &amp; Latency)</span></div>
+        <div class="panel-hdr"><span class="panel-title">Plugin Store (Circuit-Breaker Isolated · Empirical Accuracy &amp; Cloud-Synced Weights)</span></div>
         <div id="plugins-list"></div>
       </div>
     </section>
@@ -937,7 +970,7 @@
         </div>
 
         <div class="panel">
-          <div class="panel-hdr"><span class="panel-title">Exchange &amp; Telegram Sync (Fernet Encrypted · Auto Long-Polling)</span></div>
+          <div class="panel-hdr"><span class="panel-title">Exchange &amp; Telegram Sync (Cloud-Persistent Fernet · Hot-Reload Poller)</span></div>
           <label for="exchange-provider">Demo Exchange Provider</label>
           <select id="exchange-provider">
             <option value="bybit_demo">Bybit V5 Demo (enable_demo_trading)</option>
@@ -964,10 +997,19 @@
     <section id="tab-journal" class="tab">
       <div class="panel">
         <div class="panel-hdr">
-          <span class="panel-title">Walk-Forward OOS &amp; 500x Monte Carlo Lab (v7.0 S+ ULTRA + Fees/Slip)</span>
+          <span class="panel-title">Cross-Pair 72h Return Correlation Guard (&ge; 0.82 Cluster Cap: 1.50%)</span>
+          <span class="tag cyan" id="corr-active-sym">BTC/USDT</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);">Timestamp-aligned 72-bar hourly return Pearson correlation against all 10 pairs. Pairs with &ge; 0.82 correlation share a strict 1.50% combined same-side heat cap.</div>
+        <div class="corr-strip" id="corr-matrix-strip"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <span class="panel-title">Walk-Forward OOS &amp; 500x Monte Carlo Lab (v8.0 S+ ULTRA + Fees/Slip)</span>
           <div class="btn-row">
             <select id="bt-strategy" aria-label="Backtest Strategy" style="width:auto;min-height:36px;padding:6px 10px;font-size:12px;">
-              <option value="s_plus_ultra" selected>S+ ULTRA (v7.0)</option>
+              <option value="s_plus_ultra" selected>S+ ULTRA (v8.0)</option>
               <option value="sniper_sweep">Sniper Sweep (v6.0)</option>
               <option value="trend_momentum">Trend Momentum (v5.0)</option>
             </select>
@@ -1041,7 +1083,8 @@
     let pendingSseMsg = null, sseRafId = 0;
     let soundEnabled = true;
     const seenTriggeredAlertIds = new Set();
-    const overlays = { ema20: true, ema50: true, ema200: true, bb: false, vwap: true, sr: true, signals: true, vol: true };
+    const seenOrderEventKeys = new Set();
+    const overlays = { ema20: true, ema50: true, ema200: true, bb: false, vwap: true, vp: true, fvg: true, sr: true, signals: true, vol: true };
 
     function playAlertChime() {
       if (!soundEnabled) return;
@@ -1247,6 +1290,10 @@
         openBtn.textContent = selectedSide === 'SHORT' ? 'Open Demo SHORT' : 'Open Demo LONG';
         openBtn.className = 'btn ' + (selectedSide === 'SHORT' ? 'red' : 'green');
       }
+      const armLbl = document.getElementById('arm-order-lbl');
+      if (armLbl) {
+        armLbl.textContent = selectedSide === 'SHORT' ? 'Arm SHORT @ Trigger' : 'Arm LONG @ Trigger';
+      }
       updateCalculatorPreview();
     }
     document.querySelectorAll('#side-group .seg-btn').forEach(btn => {
@@ -1260,23 +1307,28 @@
       const curPx = candles.length ? candles[candles.length - 1].close : 0;
       const isShort = selectedSide === 'SHORT';
       const entry = (d.symbol === lastState.symbol && d.entry_price > 0) ? d.entry_price : curPx;
-      let sl, tp1;
+      let sl, tp1, tp2;
       if (d.symbol === lastState.symbol && d.stop_loss > 0 && ((isShort && d.stop_loss > entry) || (!isShort && d.stop_loss < entry))) {
         sl = d.stop_loss;
       } else {
         sl = isShort ? entry * 1.02 : entry * 0.98;
       }
+      const dist = Math.abs(entry - sl);
       if (d.symbol === lastState.symbol && d.take_profit_1 > 0 && ((isShort && d.take_profit_1 < entry) || (!isShort && d.take_profit_1 > entry))) {
         tp1 = d.take_profit_1;
       } else {
-        const dist = Math.abs(entry - sl);
         tp1 = isShort ? Math.max(entry * 0.1, entry - dist * 1.0) : entry + dist * 1.0;
+      }
+      if (d.symbol === lastState.symbol && d.take_profit_2 > 0 && ((isShort && d.take_profit_2 < entry) || (!isShort && d.take_profit_2 > entry))) {
+        tp2 = d.take_profit_2;
+      } else {
+        tp2 = isShort ? Math.max(entry * 0.05, entry - dist * 2.5) : entry + dist * 2.5;
       }
       const eq = Math.max(100, Number(document.getElementById('equity-input').value) || 10000);
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const riskUsd = eq * rPct;
       const riskDist = Math.abs(entry - sl);
-      const rewardDist = Math.abs(tp1 - entry);
+      const rewardDist = Math.abs(tp2 - entry);
       const rr = riskDist > 0 ? rewardDist / riskDist : 0;
       const qty = riskDist > 0 ? riskUsd / riskDist : 0;
       const sizeUsd = qty * entry;
@@ -1294,10 +1346,10 @@
       document.getElementById('sizing-grid').innerHTML = [
         [selectedSide + ' Entry', fmtPx(entry)],
         ['Stop Loss', fmtPx(sl)],
-        ['TP1 (BE Lock)', fmtPx(tp1)],
+        ['TP1 (1.0R BE+)', fmtPx(tp1)],
+        ['TP2 (2.5R)', fmtPx(tp2)],
         ['R:R Ratio', '1:' + rr.toFixed(2)],
         ['Safe Size', '$' + sizeUsd.toFixed(0)],
-        ['Qty', qty.toFixed(4)],
       ].map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val mono">${v}</div></div>`).join('');
     }
     document.getElementById('risk-slider').addEventListener('input', updateCalculatorPreview);
@@ -1464,6 +1516,37 @@
         priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: sr.resistance, color: 'rgba(239,68,68,0.55)', lineWidth: 1, lineStyle: 3, title: 'RES' }) });
         priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: sr.support, color: 'rgba(34,197,94,0.55)', lineWidth: 1, lineStyle: 3, title: 'SUP' }) });
       }
+      // 24-Bin Volume Profile (POC / VAH / VAL)
+      const vp = indicators?.volume_profile || lastState?.volume_profile || {};
+      if (overlays.vp && vp.poc > 0) {
+        priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: Number(vp.poc), color: '#06b6d4', lineWidth: 1.6, lineStyle: 0, title: 'VP POC' }) });
+        if (vp.vah > 0) {
+          priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: Number(vp.vah), color: 'rgba(6,182,212,0.5)', lineWidth: 1, lineStyle: 2, title: 'VAH' }) });
+        }
+        if (vp.val > 0) {
+          priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: Number(vp.val), color: 'rgba(6,182,212,0.5)', lineWidth: 1, lineStyle: 2, title: 'VAL' }) });
+        }
+      }
+      // Unmitigated 3-Candle Fair Value Gaps (FVG)
+      const fvgs = indicators?.fvg_zones || lastState?.fvg_zones || [];
+      if (overlays.fvg && fvgs.length) {
+        for (const z of fvgs.slice(0, 2)) {
+          const mid = Number(z.mid || z.midpoint || 0);
+          if (mid > 0) {
+            const isBullFvg = String(z.type || '').startsWith('BULL');
+            priceLines.push({
+              s: targetSeries,
+              pl: targetSeries.createPriceLine({
+                price: mid,
+                color: isBullFvg ? '#10b981' : '#f97316',
+                lineWidth: 1.2,
+                lineStyle: 3,
+                title: isBullFvg ? 'BULL FVG' : 'BEAR FVG',
+              }),
+            });
+          }
+        }
+      }
       if (dossier && dossier.symbol === (lastState?.symbol || '') && dossier.entry_price > 0) {
         const isShort = dossier.side === 'SHORT' || dossier.stop_loss > dossier.entry_price;
         const pfx = isShort ? 'SHORT ' : '';
@@ -1475,14 +1558,59 @@
           priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.stop_loss, color: '#ef4444', lineWidth: 1.5, lineStyle: 1, title: pfx + 'SL' }) });
         }
         if (dossier.take_profit_1 > 0) {
-          priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.take_profit_1, color: '#22c55e', lineWidth: 1.5, lineStyle: 1, title: pfx + 'TP1 (BE)' }) });
+          priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.take_profit_1, color: '#22c55e', lineWidth: 1.5, lineStyle: 1, title: pfx + 'TP1 (BE+)' }) });
         }
         if (dossier.take_profit_2 > 0) {
           priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.take_profit_2, color: '#10b981', lineWidth: 1, lineStyle: 2, title: pfx + 'TP2' }) });
         }
       }
+      // Live Open Demo Positions on Active Symbol (v8.0)
+      const activeSym = lastState?.symbol || '';
+      const symOpenPos = (lastState?.open_positions || []).filter(p => p.symbol === activeSym);
+      for (const op of symOpenPos.slice(0, 3)) {
+        if (Number(op.entry_price) > 0) {
+          priceLines.push({
+            s: targetSeries,
+            pl: targetSeries.createPriceLine({
+              price: Number(op.entry_price),
+              color: '#22d3ee',
+              lineWidth: 1.5,
+              lineStyle: 0,
+              title: `OPEN ${op.side || 'LONG'}`,
+            }),
+          });
+        }
+        if (Number(op.stop_loss) > 0) {
+          priceLines.push({
+            s: targetSeries,
+            pl: targetSeries.createPriceLine({
+              price: Number(op.stop_loss),
+              color: '#f43f5e',
+              lineWidth: 1.3,
+              lineStyle: 1,
+              title: 'OPEN SL',
+            }),
+          });
+        }
+      }
+      // Armed Conditional Trigger Orders on Active Symbol (v8.0)
+      const symArmed = (lastState?.pending_orders || []).filter(o => o.status === 'ARMED' && o.symbol === activeSym);
+      for (const ao of symArmed.slice(0, 4)) {
+        if (Number(ao.trigger_price) > 0) {
+          priceLines.push({
+            s: targetSeries,
+            pl: targetSeries.createPriceLine({
+              price: Number(ao.trigger_price),
+              color: '#fbbf24',
+              lineWidth: 1.6,
+              lineStyle: 2,
+              title: `ARMED ${ao.side || 'LONG'}`,
+            }),
+          });
+        }
+      }
       // Custom Active Price Alert lines (v7.3)
-      const activeAlerts = (lastState?.alerts || []).filter(a => a.status === 'ACTIVE' && a.symbol === (lastState?.symbol || '') && a.target_price > 0);
+      const activeAlerts = (lastState?.alerts || []).filter(a => a.status === 'ACTIVE' && a.symbol === activeSym && a.target_price > 0);
       for (const al of activeAlerts.slice(0, 6)) {
         priceLines.push({
           s: targetSeries,
@@ -1505,7 +1633,7 @@
       }
     }
 
-    ['ema20', 'ema50', 'ema200', 'bb', 'vwap', 'sr', 'signals', 'vol'].forEach(k => {
+    ['ema20', 'ema50', 'ema200', 'bb', 'vwap', 'vp', 'fvg', 'sr', 'signals', 'vol'].forEach(k => {
       const el = document.getElementById('tog-' + k);
       if (!el) return;
       el.addEventListener('click', (e) => {
@@ -1624,6 +1752,22 @@
       document.getElementById('stat-hl').textContent = (t24.high_24h > 0 && t24.low_24h > 0)
         ? `${fmtPx(t24.high_24h)} / ${fmtPx(t24.low_24h)}` : '—';
       document.getElementById('stat-vol').textContent = fmtVol(t24.quote_vol_24h);
+      const vpData = st.volume_profile || st.indicators?.volume_profile || {};
+      const pocEl = document.getElementById('stat-poc');
+      if (pocEl) pocEl.textContent = vpData.poc > 0 ? fmtPx(vpData.poc) : '—';
+      const corrEl = document.getElementById('stat-corr');
+      if (corrEl) {
+        if (st.symbol === 'BTC/USDT') {
+          corrEl.textContent = '1.00 (REF)';
+          corrEl.className = 'mono cyan-txt';
+        } else if (st.btc_correlation != null) {
+          const bc = Number(st.btc_correlation);
+          corrEl.textContent = (bc >= 0 ? '+' : '') + bc.toFixed(2);
+          corrEl.className = 'mono ' + (bc >= 0.82 ? 'gold-txt' : (bc < 0 ? 'cyan-txt' : ''));
+        } else {
+          corrEl.textContent = '—';
+        }
+      }
       document.getElementById('stat-spread').textContent = t24.spread_bps != null ? `${Number(t24.spread_bps).toFixed(2)} bps` : '—';
       nextFundingMs = Number(t24.next_funding_ms || 0);
       const fRate = (Number(t24.funding_rate || 0) * 100).toFixed(4) + '%';
@@ -1675,9 +1819,9 @@
       const ex = st.executive_summary || {};
       const exBan = document.getElementById('exec-banner');
       exBan.className = 'exec-banner ' + (ex.stance === 'EXECUTE_S_PLUS' ? 'splus' : (ex.stance === 'EXECUTE_A_PLUS' ? 'go' : (ex.stance === 'WATCHLIST' ? 'watch' : '')));
-      document.getElementById('exec-headline').textContent = ex.headline || 'STAY IN CASH — Tap Scan All 5 Pairs to evaluate live S+ ULTRA setups';
+      document.getElementById('exec-headline').textContent = ex.headline || 'STAY IN CASH — Tap Scan Core 5 or Scan All 10 to evaluate live S+ ULTRA setups';
 
-      // 5-Pair Scanner Ribbon with 24h Sparklines & Live SSE IDs
+      // Scanner Ribbon (Core 5 or All 10) with 24h Sparklines & Live SSE IDs
       document.getElementById('scanner-strip').innerHTML = (st.scanner || []).map(item => {
         const isAct = item.symbol === st.symbol;
         const c = Number(item.change_24h_pct || 0);
@@ -1704,11 +1848,11 @@
         </div>`;
       }).join('');
 
-      // +5 Extended Live Alts Ribbon (v7.3 on-demand lazy sync)
+      // +5 Extended Live WS Alts Ribbon (v8.0 10-pair stream)
       const altRibbon = document.getElementById('alt-ribbon');
       if (altRibbon) {
         const extPairs = st.extended_pairs || [];
-        altRibbon.innerHTML = `<span style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-right:2px;">+5 Live Alts</span>` +
+        altRibbon.innerHTML = `<span style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-right:2px;">+5 Live WS Alts</span>` +
           extPairs.map(sym => {
             const act = sym === st.symbol ? 'active' : '';
             const shortSym = sym.replace('/USDT', '');
@@ -1767,6 +1911,12 @@
       const sr = st.sr_levels || st.indicators?.sr_levels || {};
       const srEl = document.getElementById('sr-pivot-txt');
       if (srEl) srEl.textContent = sr.pivot > 0 ? fmtPx(sr.pivot) : '—';
+      const vpVaEl = document.getElementById('vp-va-txt');
+      if (vpVaEl) {
+        vpVaEl.textContent = (vpData.val > 0 && vpData.vah > 0)
+          ? `${fmtPx(vpData.val)}–${fmtPx(vpData.vah)}`
+          : '—';
+      }
 
       // v7.2 S+ Precision Dossier
       const cf = st.confluence || {};
@@ -1913,19 +2063,52 @@
           : '<div style="font-size:11.5px;color:var(--muted);">No custom price alerts yet. Set a target price above or tap Alert at Trigger.</div>';
       }
 
-      // Active Demo Positions (with live SSE update IDs & 1-Tap SL -> BE)
+      // Armed Conditional Trigger Orders (v8.0 Smart Execution)
+      const allPending = st.pending_orders || [];
+      const armedOnly = allPending.filter(o => o.status === 'ARMED');
+      const aoCntEl = document.getElementById('armed-orders-count');
+      if (aoCntEl) {
+        aoCntEl.textContent = `${armedOnly.length} Armed`;
+        aoCntEl.className = 'tag ' + (armedOnly.length > 0 ? 'cyan' : '');
+      }
+      const aoWrap = document.getElementById('armed-orders-wrap');
+      if (aoWrap) {
+        const sortedOrders = [...armedOnly, ...allPending.filter(o => o.status !== 'ARMED')].slice(0, 8);
+        aoWrap.innerHTML = !sortedOrders.length
+          ? '<div style="font-size:12px;color:var(--muted);">No armed conditional trigger orders. Tap <strong>Arm @ Trigger</strong> to auto-fill pullbacks/breakouts with live invalidation &amp; risk re-check.</div>'
+          : `<table><thead><tr><th>Pair</th><th>Trigger / Dist</th><th>SL / Inval</th><th>TP1 / TP2</th><th>Status</th><th>Action</th></tr></thead><tbody>` +
+            sortedOrders.map(o => {
+              const sideCls = o.side === 'SHORT' ? 'red' : 'green';
+              const condSym = o.trigger_condition === 'BELOW' ? '&le;' : '&ge;';
+              const distTxt = o.distance_pct != null ? `${Number(o.distance_pct) >= 0 ? '+' : ''}${Number(o.distance_pct).toFixed(2)}%` : '—';
+              const stCls = o.status === 'ARMED' ? 'cyan' : (o.status === 'FILLED' ? 'green' : (o.status === 'INVALIDATED' ? 'red' : 'gold'));
+              const actBtn = o.status === 'ARMED'
+                ? `<button class="btn ghost sm" type="button" onclick="cancelPendingOrder('${esc(o.id)}')" style="min-height:30px;padding:4px 8px;">Cancel</button>`
+                : `<span style="font-size:10.5px;color:var(--muted);">${esc(o.status_reason || o.status)}</span>`;
+              return `<tr>
+                <td><strong>${esc(o.symbol)}</strong> <span class="tag ${sideCls}">${esc(o.side)}</span></td>
+                <td class="mono">${condSym} ${fmtPx(o.trigger_price)}<br/><span style="color:var(--muted);">${distTxt}</span></td>
+                <td class="mono"><span class="neg">${fmtPx(o.stop_loss)}</span><br/><span style="color:var(--muted);">${fmtPx(o.invalidation_price || o.stop_loss)}</span></td>
+                <td class="mono"><span class="pos">${fmtPx(o.take_profit_1)}</span><br/><span class="pos">${o.take_profit_2 ? fmtPx(o.take_profit_2) : '—'}</span></td>
+                <td><span class="tag ${stCls}">${esc(o.status)}</span></td>
+                <td>${actBtn}</td>
+              </tr>`;
+            }).join('') + `</tbody></table>`;
+      }
+
+      // Active Demo Positions (with live SSE update IDs, 6 bps Fees & 1-Tap SL -> BE+)
       const positions = st.open_positions || [];
       document.getElementById('pos-count').textContent = positions.length + ' Open';
       document.getElementById('positions-wrap').innerHTML = !positions.length
-        ? '<div style="font-size:12px;color:var(--muted);">No active demo positions. Open a Paper position after verifying 8/8 shields.</div>'
+        ? '<div style="font-size:12px;color:var(--muted);">No active demo positions. Open a Paper position or Arm a Trigger order after verifying 8/8 shields.</div>'
         : `<table><thead><tr><th>Pair</th><th>Entry / Mark</th><th>SL / TP1</th><th>Size / Risk</th><th>Unrealized PnL</th><th>Actions</th></tr></thead><tbody>` +
           positions.map(p => {
             const pCls = p.unrealized_pnl_usd >= 0 ? 'pos' : 'neg';
             const sideCls = p.side === 'SHORT' ? 'red' : 'green';
-            const isBE = Math.abs(Number(p.stop_loss) - Number(p.entry_price)) < 1e-6 || Number(p.risk_pct || 0) === 0;
+            const isBE = Number(p.risk_pct || 0) === 0 || Math.abs(Number(p.stop_loss) - Number(p.entry_price)) < 1e-6;
             const beBtn = isBE
-              ? `<span class="tag green" style="margin-right:4px;">BE Locked</span>`
-              : `<button class="btn ghost sm" type="button" onclick="movePosBE('${esc(p.id)}')" style="min-height:30px;padding:4px 8px;margin-right:4px;" title="Move Stop Loss to Entry (Risk-Free Breakeven)">SL &rarr; BE</button>`;
+              ? `<span class="tag green" style="margin-right:4px;">BE+ Locked</span>`
+              : `<button class="btn ghost sm" type="button" onclick="movePosBE('${esc(p.id)}')" style="min-height:30px;padding:4px 8px;margin-right:4px;" title="Move Stop Loss to Fee-Covered Breakeven+ (0% Risk)">SL &rarr; BE+</button>`;
             return `<tr>
               <td><strong>${esc(p.symbol)}</strong> <span class="tag ${sideCls}">${esc(p.side)}</span></td>
               <td class="mono">${fmtPx(p.entry_price)}<br/><span id="pos-mark-${esc(p.id)}" style="color:var(--muted);">${fmtPx(p.mark_price)}</span></td>
@@ -1958,23 +2141,30 @@
         return `<div class="list-item"><span><strong>[${esc(n.source)}]</strong> ${titleHtml}</span><span class="tag ${tagCls}">${esc(n.tag)}</span></div>`;
       }).join('');
 
-      // Tab 3: Plugin Store
-      document.getElementById('plugins-list').innerHTML = (st.plugins || []).map(p =>
-        `<div class="list-item">
+      // Tab 3: Plugin Store (with Empirical Hit-Rate Attribution & Suggested Weights)
+      document.getElementById('plugins-list').innerHTML = (st.plugins || []).map(p => {
+        const hitBadge = p.empirical_hit_rate_pct != null
+          ? `<span class="tag ${Number(p.empirical_hit_rate_pct) >= 55 ? 'green' : 'gold'} mono" style="margin-left:6px;">Hit: ${p.empirical_hit_rate_pct}% (${p.empirical_samples || 0}n)</span>`
+          : `<span class="tag mono" style="margin-left:6px;">0 samples</span>`;
+        const sugBtn = p.suggested_weight != null
+          ? `<button class="chip-toggle on" type="button" style="margin-left:6px;" onclick="applySuggestedWeight('${esc(p.module_id)}', ${Number(p.suggested_weight)})">Sug W: ${Number(p.suggested_weight).toFixed(2)}</button>`
+          : '';
+        return `<div class="list-item">
           <div>
             <strong>${esc(p.module_id)}</strong>
             <span class="tag mono" style="margin-left:6px;">${p.latency_ms != null ? p.latency_ms + ' ms' : 'idle'}</span>
+            ${hitBadge}${sugBtn}
             <div style="color:var(--muted);font-size:11.5px;margin-top:2px;">${esc(p.why_it_exists)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <label style="margin:0;display:flex;align-items:center;gap:6px;">
               <span class="mono">W: <strong id="wval-${esc(p.module_id)}">${Number(p.weight).toFixed(2)}</strong></span>
-              <input type="range" min="0" max="1" step="0.05" value="${p.weight}" style="width:100px;" onchange="setWeight('${esc(p.module_id)}', this.value)" />
+              <input id="wslider-${esc(p.module_id)}" type="range" min="0" max="1" step="0.05" value="${p.weight}" style="width:100px;" onchange="setWeight('${esc(p.module_id)}', this.value)" />
             </label>
             <button class="btn sm ${p.enabled ? 'green' : 'ghost'}" type="button" onclick="togglePlugin('${esc(p.module_id)}')">${p.enabled ? 'ON' : 'OFF'}</button>
           </div>
-        </div>`
-      ).join('');
+        </div>`;
+      }).join('');
 
       // Tab 4: Settings hydration
       if (!settingsHydrated && st.llm_settings && st.integrations) {
@@ -1992,7 +2182,26 @@
         document.getElementById('tg-chat-id').value = st.integrations.telegram_chat_id || '';
       }
 
-      // Tab 5: Closed Paper Trade Analytics (Per-Pair) + Journal & QuantStats
+      // Tab 5: Cross-Pair 72h Correlation Guard + Closed Paper Analytics + Journal
+      const corrSymEl = document.getElementById('corr-active-sym');
+      if (corrSymEl) corrSymEl.textContent = st.symbol;
+      const corrStripEl = document.getElementById('corr-matrix-strip');
+      if (corrStripEl) {
+        const peerCorrs = st.peer_correlations || {};
+        const allPairs = st.all_pairs || Object.keys(peerCorrs);
+        corrStripEl.innerHTML = allPairs
+          .filter(sym => sym !== st.symbol)
+          .map(sym => {
+            const cVal = Number(peerCorrs[sym] ?? 0);
+            const isHigh = cVal >= 0.82;
+            const valCls = isHigh ? 'gold-txt' : (cVal < 0 ? 'cyan-txt' : 'pos');
+            return `<div class="corr-pill ${isHigh ? 'high' : ''}">
+              <span><strong>${esc(sym.replace('/USDT', ''))}</strong>${isHigh ? ' <span class="tag gold" style="padding:1px 4px;font-size:9px;">CLUSTER</span>' : ''}</span>
+              <strong class="mono ${valCls}">${cVal >= 0 ? '+' : ''}${cVal.toFixed(2)}</strong>
+            </div>`;
+          }).join('');
+      }
+
       const pa = st.paper_analytics || { closed_trades: 0, win_rate_pct: 0, net_pnl_usd: 0, profit_factor: 0, by_symbol: [] };
       const paBadge = document.getElementById('paper-analytics-badge');
       if (paBadge) paBadge.textContent = `${pa.closed_trades || 0} Closed`;
@@ -2044,7 +2253,25 @@
     async function setWeight(id, val) {
       const el = document.getElementById('wval-' + id);
       if (el) el.textContent = Number(val).toFixed(2);
+      const sl = document.getElementById('wslider-' + id);
+      if (sl) sl.value = Number(val);
       await fetch('/api/plugins/' + id + '/weight', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify({ weight: Number(val) }) });
+    }
+    async function applySuggestedWeight(id, val) {
+      await setWeight(id, val);
+      showToast(`Applied empirical weight ${Number(val).toFixed(2)} to ${id}`, 'ok');
+      await refreshState();
+    }
+    async function cancelPendingOrder(id) {
+      const r = await fetch('/api/orders/' + encodeURIComponent(id), { method: 'DELETE', headers: headersJson, credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        showToast('Armed trigger order canceled', 'info');
+        document.getElementById('hub-status').textContent = `Canceled armed order ${id}`;
+      } else {
+        showToast(d.detail || 'Could not cancel armed order', 'err');
+      }
+      await refreshState();
     }
     async function closePos(id) {
       const r = await fetch('/api/positions/' + id + '/close', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
@@ -2119,17 +2346,25 @@
       }
     });
 
-    document.getElementById('btn-scan-all').onclick = () => withBusy(document.getElementById('btn-scan-all'), async () => {
-      const r = await fetch('/api/scan-all', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
-      const d = await r.json();
-      const top = d.scanner && d.scanner[0];
-      const msg = top
-        ? `Scanned ${d.scanned_count} pairs — Top: ${top.symbol} (${top.confluence_score}/100, ${top.setup_grade})`
-        : 'Scan complete';
-      document.getElementById('hub-status').textContent = msg;
-      showToast(msg, top && top.passed ? 'ok' : 'info');
-      await refreshState();
-    });
+    async function runPairScan(btnEl, scope) {
+      await withBusy(btnEl, async () => {
+        const r = await fetch('/api/scan-all', {
+          method: 'POST', headers: headersJson, credentials: 'same-origin',
+          body: JSON.stringify({ scope }),
+        });
+        const d = await r.json();
+        const top = d.scanner && d.scanner[0];
+        const msg = top
+          ? `Scanned ${d.scanned_count} pairs (${scope === 'all' ? 'All 10' : 'Core 5'}) — Top: ${top.symbol} (${top.confluence_score}/100, ${top.setup_grade})`
+          : 'Scan complete';
+        document.getElementById('hub-status').textContent = msg;
+        showToast(msg, top && top.passed ? 'ok' : 'info');
+        await refreshState();
+      });
+    }
+    document.getElementById('btn-scan-all').onclick = () => runPairScan(document.getElementById('btn-scan-all'), 'core');
+    document.getElementById('btn-scan-all-10')?.addEventListener('click', () => runPairScan(document.getElementById('btn-scan-all-10'), 'all'));
+
     document.getElementById('btn-sync').onclick = () => withBusy(document.getElementById('btn-sync'), async () => {
       const r = await fetch('/api/sync', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       const d = await r.json();
@@ -2224,6 +2459,72 @@
       showToast(msg, r.ok ? 'ok' : 'err');
       await refreshState();
     };
+    document.getElementById('btn-arm-order')?.addEventListener('click', () => withBusy(document.getElementById('btn-arm-order'), async () => {
+      const sym = lastState?.symbol || 'BTC/USDT';
+      const d = lastState?.dossier || {};
+      const vp = lastState?.volume_profile || lastState?.indicators?.volume_profile || {};
+      const candles = lastState?.candles || [];
+      const curPx = candles.length ? Number(candles[candles.length - 1].close) : 0;
+      if (!curPx || curPx <= 0) {
+        showToast('No live price available to arm trigger order', 'err');
+        return;
+      }
+      const isShort = selectedSide === 'SHORT';
+      let trigPx = 0;
+      if (d.symbol === sym && Number(d.trigger_price) > 0 && ((isShort && d.side === 'SHORT') || (!isShort && d.side !== 'SHORT'))) {
+        trigPx = Number(d.trigger_price);
+      } else if (Number(vp.poc) > 0 && Math.abs(Number(vp.poc) - curPx) / curPx <= 0.018 && ((isShort && Number(vp.poc) >= curPx) || (!isShort && Number(vp.poc) <= curPx))) {
+        trigPx = Number(vp.poc);
+      } else {
+        trigPx = isShort ? curPx * 1.004 : curPx * 0.996;
+      }
+      if (Math.abs(trigPx - curPx) / curPx < 0.0005) {
+        trigPx = isShort ? curPx * 1.003 : curPx * 0.997;
+      }
+      let sl = 0;
+      if (d.symbol === sym && Number(d.stop_loss) > 0 && ((isShort && Number(d.stop_loss) > trigPx * 1.003) || (!isShort && Number(d.stop_loss) < trigPx * 0.997))) {
+        sl = Number(d.stop_loss);
+      } else {
+        sl = isShort ? trigPx * 1.02 : trigPx * 0.98;
+      }
+      if (Math.abs(trigPx - sl) / trigPx > 0.045) {
+        sl = isShort ? trigPx * 1.02 : trigPx * 0.98;
+      }
+      const dist = Math.abs(trigPx - sl);
+      const tp1 = isShort ? Math.max(trigPx * 0.1, trigPx - dist * 1.0) : trigPx + dist * 1.0;
+      const tp2 = isShort ? Math.max(trigPx * 0.05, trigPx - dist * 2.5) : trigPx + dist * 2.5;
+      const eq = Math.max(100, Number(document.getElementById('equity-input').value) || 10000);
+      const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
+
+      const r = await fetch('/api/orders/arm', {
+        method: 'POST', headers: headersJson, credentials: 'same-origin',
+        body: JSON.stringify({
+          symbol: sym,
+          side: selectedSide,
+          trigger_price: Number(trigPx.toFixed(4)),
+          stop_loss: Number(sl.toFixed(4)),
+          take_profit_1: Number(tp1.toFixed(4)),
+          take_profit_2: Number(tp2.toFixed(4)),
+          invalidation_price: Number(sl.toFixed(4)),
+          equity_usd: eq,
+          risk_pct: rPct,
+          note: `v8.0 Smart Trigger (${selectedSide})`,
+        }),
+      });
+      const res = await r.json().catch(() => ({}));
+      if (r.ok && res.order) {
+        const o = res.order;
+        const cSym = o.trigger_condition === 'BELOW' ? '<=' : '>=';
+        const msg = `Armed ${o.side} ${o.symbol} (${cSym} ${fmtPx(o.trigger_price)}) | SL/Inval ${fmtPx(o.stop_loss)} | TP1 ${fmtPx(o.take_profit_1)} / TP2 ${fmtPx(o.take_profit_2)}`;
+        document.getElementById('hub-status').textContent = msg;
+        showToast(`Armed ${o.side} ${o.symbol} @ ${fmtPx(o.trigger_price)}`, 'ok');
+        await refreshState();
+      } else {
+        const err = res.detail || 'Blocked by RiskEngine';
+        document.getElementById('hub-status').textContent = err;
+        showToast(err, 'err');
+      }
+    }));
     document.getElementById('btn-copy-ticket').onclick = async () => {
       const sym = lastState?.symbol || 'BTC/USDT';
       const d = lastState?.dossier || {};
@@ -2242,7 +2543,7 @@
       const rPct = Number(document.getElementById('risk-slider').value) / 100.0;
       const riskUsd = eq * rPct;
       const sizeUsd = dist > 0 ? (riskUsd / dist) * entry : 0;
-      const ticket = `[ApexQuantLab v7.3] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (50%->BE): ${fmtPx(tp1)} | TP2: ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
+      const ticket = `[ApexQuantLab v8.0] ${sym} | ${selectedSide} | Grade: ${d.setup_grade || 'WAIT'} | Entry: ${fmtPx(entry)} | SL: ${fmtPx(sl)} | TP1 (1.0R BE+): ${fmtPx(tp1)} | TP2 (2.5R): ${fmtPx(tp2)} | Safe Size: $${sizeUsd.toFixed(0)} (Risk $${riskUsd.toFixed(2)})`;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ticket);
         document.getElementById('hub-status').textContent = 'Copied Trade Ticket: ' + ticket;
@@ -2533,6 +2834,28 @@
           }
         }
         if (anyNew) refreshState();
+      }
+      if (Array.isArray(msg.order_events) && msg.order_events.length) {
+        let anyOrdNew = false;
+        for (const ev of msg.order_events) {
+          const et = String(ev.event || '');
+          const oid = ev.order_id || ev.position_id || `${ev.symbol}:${et}:${ev.entry_price || ev.exit_price || ''}`;
+          const eKey = `${et}:${oid}`;
+          if (!seenOrderEventKeys.has(eKey)) {
+            seenOrderEventKeys.add(eKey);
+            anyOrdNew = true;
+            if (et === 'PENDING_ORDER_FILLED') {
+              playAlertChime();
+              showToast(`ARMED ORDER FILLED: ${ev.symbol} ${ev.side || ''} @ ${fmtPx(ev.entry_price)}`, 'ok');
+            } else if (et === 'PENDING_ORDER_INVALIDATED') {
+              playAlertChime();
+              showToast(`ORDER INVALIDATED: ${ev.symbol} ${ev.side || ''} (${fmtPx(ev.invalidation_price)})`, 'err');
+            } else if (et === 'PENDING_ORDER_CANCELED_VETO' || et === 'PENDING_ORDER_EXPIRED') {
+              showToast(`${et === 'PENDING_ORDER_EXPIRED' ? 'ORDER EXPIRED' : 'ORDER VETOED'}: ${ev.symbol}`, 'gold');
+            }
+          }
+        }
+        if (anyOrdNew) refreshState();
       }
     }
 

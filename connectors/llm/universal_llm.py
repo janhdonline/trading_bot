@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import time
@@ -21,6 +23,26 @@ PROVIDER_PRESETS: dict[str, str] = {
     "groq": "https://api.groq.com/openai/v1",
     "custom": "",
 }
+
+
+def derive_fernet_key(master_key: str | None = None) -> bytes:
+    """Resolve a 32-byte urlsafe-base64 Fernet key from SETTINGS_MASTER_KEY or PBKDF2 fallback."""
+    raw_key = (master_key or os.environ.get("SETTINGS_MASTER_KEY", "")).strip()
+    if raw_key:
+        raw_bytes = raw_key.encode("utf-8")
+        try:
+            Fernet(raw_bytes)
+            return raw_bytes
+        except Exception:
+            dk = hashlib.pbkdf2_hmac(
+                "sha256", raw_bytes, b"apex-quant-fernet-v8", 100_000, dklen=32
+            )
+            return base64.urlsafe_b64encode(dk)
+    seed = os.environ.get("DASHBOARD_PASSWORD", "") or "apex-quant-default-seed"
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", seed.encode("utf-8"), b"apex-quant-fernet-v8", 100_000, dklen=32
+    )
+    return base64.urlsafe_b64encode(dk)
 
 
 class LLMSettings(BaseModel):
@@ -57,20 +79,31 @@ class UniversalLLMClient(BaseLLM):
         config_path: str | Path = "shared_state/llm_config_enc.json",
         master_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        state_store: Any = None,
     ) -> None:
         self.config_path = Path(config_path)
-        self._master_key = master_key or os.environ.get("SETTINGS_MASTER_KEY", "")
+        self._master_key = master_key
         self.transport = transport
+        self.state_store = state_store
         self.status: str = "UNCONFIGURED_SAFE_HOLD"
         self.settings: LLMSettings = self._load_settings()
 
     def _fernet(self) -> Fernet:
-        if not self._master_key:
-            raise ValueError("SETTINGS_MASTER_KEY is not set")
-        return Fernet(self._master_key.encode("utf-8"))
+        return Fernet(derive_fernet_key(self._master_key))
 
     def _load_settings(self) -> LLMSettings:
-        if not self.config_path.exists():
+        raw_text: str | None = None
+        if self.config_path.exists():
+            raw_text = self.config_path.read_text(encoding="utf-8")
+        elif self.state_store is not None and hasattr(self.state_store, "get_system_state"):
+            raw_text = self.state_store.get_system_state("llm_config_enc")
+            if raw_text:
+                try:
+                    self.config_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.config_path.write_text(raw_text, encoding="utf-8")
+                except Exception:
+                    pass
+        if not raw_text:
             env_gemini = os.environ.get("GEMINI_API_KEY", "").strip()
             if env_gemini:
                 self.status = "ACTIVE"
@@ -78,7 +111,7 @@ class UniversalLLMClient(BaseLLM):
             self.status = "UNCONFIGURED_SAFE_HOLD"
             return LLMSettings()
         try:
-            wrapper = json.loads(self.config_path.read_text(encoding="utf-8"))
+            wrapper = json.loads(raw_text)
             token = wrapper.get("ciphertext", "")
             raw = self._fernet().decrypt(token.encode("utf-8")).decode("utf-8")
             settings = LLMSettings(**json.loads(raw))
@@ -92,10 +125,10 @@ class UniversalLLMClient(BaseLLM):
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         payload = settings.model_dump_json().encode("utf-8")
         ciphertext = self._fernet().encrypt(payload).decode("utf-8")
-        self.config_path.write_text(
-            json.dumps({"v": 1, "ciphertext": ciphertext}, indent=2),
-            encoding="utf-8",
-        )
+        wrapper_json = json.dumps({"v": 1, "ciphertext": ciphertext}, indent=2)
+        self.config_path.write_text(wrapper_json, encoding="utf-8")
+        if self.state_store is not None and hasattr(self.state_store, "set_system_state"):
+            self.state_store.set_system_state("llm_config_enc", wrapper_json)
         self.settings = self._load_settings()
         return self.get_masked_settings()
 
