@@ -303,3 +303,36 @@ async def test_v90_telegram_strict_chat_id_lock_and_bst_commands() -> None:
         )
         assert res["ok"] is True
         assert "BST" in res["reply"]
+
+
+def test_v90_paper_mode_probes_live_binance_region_451(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "apex-v9-test")
+    monkeypatch.setenv("EXECUTION_MODE", "PAPER")
+    seen_urls: list[str] = []
+
+    def _blocked_451_handler(req: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(req.url))
+        if req.url.path == "/api/v3/time":
+            return httpx.Response(
+                451, json={"code": 0, "msg": "Service unavailable from a restricted location."}
+            )
+        return httpx.Response(404)
+
+    app = create_app(
+        db_path=tmp_path / "v9_451.db",
+        llm_cfg_path=tmp_path / "llm.json",
+        integrations_cfg_path=tmp_path / "int.json",
+        enable_background_sync=False,
+        live_transport=httpx.MockTransport(_blocked_451_handler),
+    )
+    with TestClient(app) as client:
+        r = client.get("/api/health")
+        assert r.status_code == 200
+        h = r.json()
+        assert h["execution_mode"] == "PAPER"
+        assert h["region_ok"] is False
+        assert h["region_status"] == "REGION_BLOCKED_451"
+        assert any(u.startswith("https://api.binance.com/api/v3/time") for u in seen_urls)
+

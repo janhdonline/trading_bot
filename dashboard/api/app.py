@@ -750,6 +750,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bg_tasks: list[asyncio.Task[Any]] = []
+        should_probe_region = (live_transport is not None) or (
+            run_bg and not os.environ.get("PYTEST_CURRENT_TEST")
+        )
+        if should_probe_region:
+            try:
+                await live_broker.sync_time_and_region(probe_live_url=(exec_mode == "PAPER"))
+            except Exception:
+                live_broker.region_ok = False
+                live_broker.region_status = "UNREACHABLE"
         if run_bg:
             bg_tasks.append(
                 asyncio.create_task(
@@ -770,7 +779,6 @@ def create_app(
                 copilot_bot.start_background_loop(900.0)
             if exec_mode != "PAPER" and live_broker.api_key and live_broker.api_secret:
                 try:
-                    await live_broker.sync_time_and_region()
                     await live_broker.recover_pending_intents()
                 except Exception:
                     pass

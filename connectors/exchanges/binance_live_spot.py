@@ -95,11 +95,13 @@ class BinanceLiveSpotBroker:
         *,
         signed: bool = False,
         retries: int = 2,
+        base_url_override: str | None = None,
     ) -> httpx.Response:
         q = dict(params or {})
         headers = {"User-Agent": "ApexQuantLab/9.0"}
         if self.api_key:
             headers["X-MBX-APIKEY"] = self.api_key
+        base = base_url_override or self.base_url
 
         for attempt in range(retries + 1):
             req_params = dict(q)
@@ -107,9 +109,9 @@ class BinanceLiveSpotBroker:
                 req_params["recvWindow"] = 5000
                 req_params["timestamp"] = self._signed_ts_ms()
                 query_str = sign_binance_params(req_params, self.api_secret)
-                url = f"{self.base_url}{path}?{query_str}"
+                url = f"{base}{path}?{query_str}"
             else:
-                url = f"{self.base_url}{path}"
+                url = f"{base}{path}"
 
             async with httpx.AsyncClient(timeout=8.0, transport=self.transport) as client:
                 resp = await client.request(
@@ -138,8 +140,20 @@ class BinanceLiveSpotBroker:
             return resp
         return resp
 
-    async def sync_time_and_region(self) -> dict[str, Any]:
-        resp = await self._request("GET", "/api/v3/time", signed=False, retries=2)
+    async def sync_time_and_region(self, *, probe_live_url: bool = False) -> dict[str, Any]:
+        override = LIVE_BASE_URL if probe_live_url else None
+        try:
+            resp = await self._request(
+                "GET",
+                "/api/v3/time",
+                signed=False,
+                retries=1 if probe_live_url else 2,
+                base_url_override=override,
+            )
+        except Exception:
+            self.region_ok = False
+            self.region_status = "UNREACHABLE"
+            return {"region_ok": False, "region_status": "UNREACHABLE"}
         if resp.status_code == 451:
             return {"region_ok": False, "region_status": "REGION_BLOCKED_451"}
         if resp.status_code == 200:
@@ -153,7 +167,9 @@ class BinanceLiveSpotBroker:
                 "region_status": "OK",
                 "time_offset_ms": self.time_offset_ms,
             }
-        return {"region_ok": self.region_ok, "region_status": f"HTTP_{resp.status_code}"}
+        self.region_ok = False
+        self.region_status = f"HTTP_{resp.status_code}"
+        return {"region_ok": False, "region_status": self.region_status}
 
     async def _ensure_ready_and_filters(self, symbol: str) -> SymbolFilterSpec:
         now_m = time.monotonic()
