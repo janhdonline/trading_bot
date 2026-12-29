@@ -14,12 +14,14 @@ class IntegrationSettings(BaseModel):
     exchange_provider: str = "bybit_demo"
     bybit_api_key: str = ""
     bybit_api_secret: str = ""
+    binance_api_key: str = ""
+    binance_api_secret: str = ""
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
 
 
 class IntegrationsStore:
-    """Fernet-encrypted storage for Bybit Demo and Telegram credentials."""
+    """Fernet-encrypted storage for Bybit Demo, Binance Spot, and Telegram credentials."""
 
     def __init__(
         self,
@@ -66,12 +68,23 @@ class IntegrationsStore:
         self.settings = self._load()
         return self.get_masked()
 
+    def resolve_binance_credentials(self) -> tuple[str, str]:
+        import os
+
+        k = self.settings.binance_api_key or os.environ.get("BINANCE_API_KEY", "")
+        s = self.settings.binance_api_secret or os.environ.get("BINANCE_API_SECRET", "")
+        return k.strip(), s.strip()
+
     def get_masked(self) -> dict[str, Any]:
+        bk, bs = self.resolve_binance_credentials()
         return {
             "exchange_provider": self.settings.exchange_provider,
             "bybit_api_key": mask_secret(self.settings.bybit_api_key),
             "bybit_api_secret": mask_secret(self.settings.bybit_api_secret),
             "has_bybit_keys": bool(self.settings.bybit_api_key),
+            "binance_api_key": mask_secret(bk),
+            "binance_api_secret": mask_secret(bs),
+            "has_binance_keys": bool(bk and bs),
             "telegram_bot_token": mask_secret(self.settings.telegram_bot_token),
             "telegram_chat_id": self.settings.telegram_chat_id,
             "has_telegram": bool(

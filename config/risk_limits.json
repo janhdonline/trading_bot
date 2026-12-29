@@ -1,5 +1,5 @@
 {
-  "mode": "demo_only",
+  "mode": "live_spot_copilot",
   "min_risk_per_trade_pct": 0.005,
   "max_risk_per_trade_pct": 0.01,
   "default_risk_per_trade_pct": 0.0075,

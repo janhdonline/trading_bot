@@ -132,4 +132,5 @@ class FactBuilder:
             volume_profile=volume_profile,
             fvg_zones=fvg_zones,
             btc_correlation=btc_correlation,
+            macro_context=snapshot.macro_context,
         )

@@ -93,8 +93,10 @@ class RiskEngine:
                 f"expected {expected_hash}, got {actual_hash}"
             )
         raw = json.loads(self.limits_path.read_text(encoding="utf-8"))
-        if raw.get("mode") != "demo_only":
-            raise RiskConfigTamperError("Hard Invariant violated: mode must be demo_only")
+        if raw.get("mode") not in ("demo_only", "live_spot_copilot"):
+            raise RiskConfigTamperError(
+                "Hard Invariant violated: mode must be demo_only or live_spot_copilot"
+            )
         return RiskLimits(**raw)
 
     @property
@@ -172,10 +174,12 @@ class RiskEngine:
         same_direction_risk_pct: float = 0.0,
         max_same_direction_risk_pct: float = 0.02,
         symbol: str | None = None,
-        open_symbols: set[str] | None = None,
+        open_symbols: set[str] | list[str] | None = None,
         requested_risk_pct: float | None = None,
         now_utc: datetime | None = None,
         macro_event_override: bool | None = None,
+        macro_event_blackout: bool = False,
+        discipline_vetoes: list[str] | None = None,
         pair_correlations: dict[str, float] | None = None,
         open_same_side_risk_by_symbol: dict[str, float] | None = None,
         max_correlated_cluster_risk_pct: float = 0.015,
@@ -206,6 +210,11 @@ class RiskEngine:
         )
         if macro_active:
             vetoes.append("VETO_MACRO_WINDOW")
+        if macro_event_blackout:
+            vetoes.append("VETO_MACRO_EVENT_WINDOW")
+        for dv in discipline_vetoes or []:
+            if dv and dv not in vetoes:
+                vetoes.append(str(dv))
 
         risk_pct = (
             requested_risk_pct

@@ -1,18 +1,29 @@
 services:
   quant-os:
     build: .
-    container_name: quant-os-v25
+    container_name: apex-quant-lab-v9
     restart: unless-stopped
     env_file:
       - .env
     environment:
       - QUANT_ENABLE_BG_SYNC=1
+      - QUANT_ENABLE_PRO_DESK=1
+      - EXECUTION_MODE=${EXECUTION_MODE:-PAPER}
+      - BINANCE_API_KEY=${BINANCE_API_KEY:-}
+      - BINANCE_API_SECRET=${BINANCE_API_SECRET:-}
+      - LIVE_TRADE_PIN=${LIVE_TRADE_PIN:-}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./shared_state:/app/shared_state
       - ./config:/app/config
       - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 15s
     networks:
       - quant-net
 

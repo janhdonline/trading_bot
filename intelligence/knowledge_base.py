@@ -969,3 +969,88 @@ class KnowledgeBase:
             "by_symbol": pair_rows,
             "recent_closed": [dict(r) for r in rows[:15]],
         }
+
+    def upsert_live_intent(
+        self,
+        *,
+        client_order_id: str,
+        dossier_id: str,
+        symbol: str,
+        mode: str,
+        quote_order_qty: float,
+        stop_loss: float,
+        take_profit_1: float,
+        take_profit_2: float | None = None,
+        executed_qty: float = 0.0,
+        avg_fill_price: float = 0.0,
+        oco1_list_id: str | None = None,
+        oco2_list_id: str | None = None,
+        tp1_shifted_be: int = 0,
+        status: str = "INTENT_PENDING",
+        note: str = "",
+    ) -> dict[str, Any]:
+        now_iso = utc_now().isoformat()
+        clean_note = note.strip()[:200]
+        with db_session(self.db_path) as conn:
+            existing = conn.execute(
+                "SELECT created_at FROM live_order_intents WHERE client_order_id = ?",
+                (client_order_id,),
+            ).fetchone()
+            created_iso = str(existing["created_at"]) if existing else now_iso
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO live_order_intents (
+                    client_order_id, dossier_id, symbol, mode, quote_order_qty,
+                    executed_qty, avg_fill_price, stop_loss, take_profit_1, take_profit_2,
+                    oco1_list_id, oco2_list_id, tp1_shifted_be, status, note,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    client_order_id,
+                    dossier_id,
+                    symbol,
+                    mode,
+                    round(float(quote_order_qty), 4),
+                    round(float(executed_qty), 8),
+                    round(float(avg_fill_price), 4),
+                    round(float(stop_loss), 4),
+                    round(float(take_profit_1), 4),
+                    round(float(take_profit_2), 4) if take_profit_2 is not None else None,
+                    oco1_list_id,
+                    oco2_list_id,
+                    int(tp1_shifted_be),
+                    status,
+                    clean_note,
+                    created_iso,
+                    now_iso,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM live_order_intents WHERE client_order_id = ?",
+                (client_order_id,),
+            ).fetchone()
+            doc = dict(row) if row else {}
+        if doc:
+            self._sync_doc("live_order_intents", client_order_id, doc)
+        return doc
+
+    def list_live_intents(
+        self, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with db_session(self.db_path) as conn:
+            if status:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM live_order_intents
+                    WHERE status = ?
+                    ORDER BY updated_at DESC LIMIT ?
+                    """,
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM live_order_intents ORDER BY updated_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [dict(r) for r in rows]

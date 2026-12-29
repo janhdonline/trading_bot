@@ -1,7 +1,7 @@
 [project]
 name = "agent-native-quant-os"
-version = "8.0.0"
-description = "Lightweight, modular, agent-native Crypto Quant & AI Decision Framework (Paper/Demo Mode)"
+version = "9.0.0"
+description = "Lightweight, modular, agent-native Crypto Quant & AI Decision Framework (Paper, Testnet & Live Spot Co-Pilot)"
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]

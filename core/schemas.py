@@ -45,6 +45,7 @@ class MarketSnapshot(BaseModel):
     ohlcv_4h: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_15m: list[OHLCVBar] = Field(default_factory=list)
     ohlcv_1d: list[OHLCVBar] = Field(default_factory=list)
+    macro_context: dict[str, Any] = Field(default_factory=dict)
     timestamp_utc: datetime = Field(default_factory=utc_now)
 
 
@@ -120,6 +121,7 @@ class FactSheet(BaseModel):
     volume_profile: dict[str, float] = Field(default_factory=dict)
     fvg_zones: list[dict[str, Any]] = Field(default_factory=list)
     btc_correlation: float | None = None
+    macro_context: dict[str, Any] = Field(default_factory=dict)
 
 
 class CouncilSide(BaseModel):
@@ -175,3 +177,49 @@ class TradeDossier(BaseModel):
     volume_profile: dict[str, float] = Field(default_factory=dict)
     fvg_zones: list[dict[str, Any]] = Field(default_factory=list)
     btc_correlation: float | None = None
+    macro_context: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    name: str
+    role: str = ""
+    status: Literal["OK", "WARN", "VETO", "ERROR", "IDLE"] = "OK"
+    headline: str = ""
+    latency_ms: float = Field(ge=0.0, default=0.0)
+    last_run_utc: datetime = Field(default_factory=utc_now)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProDecisionBrief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    brief_id: str = Field(default_factory=lambda: str(uuid4()))
+    timestamp_utc: datetime = Field(default_factory=utc_now)
+    timestamp_bst: str = ""
+    execution_mode: Literal["PAPER", "BINANCE_TESTNET", "LIVE_SPOT"] = "PAPER"
+    action: Literal["EXECUTE NOW", "ARM TRIGGER", "STAND DOWN"] = "STAND DOWN"
+    top_pick_symbol: str = "BTC/USDT"
+    side: Literal["LONG", "SHORT", "NONE"] = "NONE"
+    spot_live_actionable: bool = False
+    short_spot_warning: str | None = None
+    setup_grade: Literal["S+ ULTRA", "S-TIER", "A+", "WATCHLIST", "NO_TRADE"] = "NO_TRADE"
+    confluence_score: float = Field(ge=0.0, le=100.0, default=0.0)
+    recommended_risk_pct: float = Field(ge=0.0, le=0.02, default=0.005)
+    entry_price: float = Field(ge=0.0, default=0.0)
+    trigger_price: float | None = None
+    stop_loss: float = Field(ge=0.0, default=0.0)
+    take_profit_1: float = Field(ge=0.0, default=0.0)
+    take_profit_2: float | None = None
+    early_invalidation: str = ""
+    four_line_brief: list[str] = Field(default_factory=list)
+    hard_vetoes: list[str] = Field(default_factory=list)
+    soft_downgrades: list[str] = Field(default_factory=list)
+    macro_summary: dict[str, Any] = Field(default_factory=dict)
+    session_summary: dict[str, Any] = Field(default_factory=dict)
+    discipline_summary: dict[str, Any] = Field(default_factory=dict)
+    active_trade_advisories: list[dict[str, Any]] = Field(default_factory=list)
+    agent_heartbeats: list[AgentHeartbeat] = Field(default_factory=list)
+    dossier_id: str | None = None

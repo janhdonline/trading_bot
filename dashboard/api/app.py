@@ -14,20 +14,31 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
+import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
+from agents.chief_desk_agent import ChiefDeskAgent
+from agents.execution_copilot_bot import ExecutionCopilotBot
+from agents.macro_scout_bot import MacroScoutBot
+from agents.risk_psych_guardian_bot import RiskPsychGuardianBot
+from agents.scanner_bot import ScannerBot
+from connectors.exchanges.binance_live_spot import BinanceLiveSpotBroker
 from connectors.exchanges.binance_spot import BinanceSpotDemoExchange
+from connectors.exchanges.binance_spot_filters import LivePinGuard
 from connectors.exchanges.bybit_demo import BybitDemoExchange
 from connectors.exchanges.ws_stream import BinancePublicWSStream
 from connectors.integrations_store import IntegrationSettings, IntegrationsStore
 from connectors.llm.universal_llm import LLMSettings, UniversalLLMClient
+from connectors.macro.econ_calendar import EconomicCalendarFeed
+from connectors.macro.fundamental_sentiment_feed import FundamentalSentimentFeed
+from connectors.macro.intermarket_feed import IntermarketFeed
 from connectors.social.telegram_sync import TelegramSync
 from core.registry import ModuleRegistry
 from core.risk_engine import RiskEngine
-from core.schemas import TradeDossier
+from core.schemas import ProDecisionBrief, TradeDossier
 from dashboard.api.sync_worker import (
     ALL_SUPPORTED_PAIRS,
     EXTENDED_PAIRS,
@@ -37,9 +48,11 @@ from dashboard.api.sync_worker import (
 )
 from intelligence.ai_council import AICouncil
 from intelligence.confluence_gate import ConfluenceGate, get_pair_edge_tier
+from intelligence.discipline_guard import DisciplineGuard
 from intelligence.fact_builder import FactBuilder
 from intelligence.knowledge_base import KnowledgeBase
 from intelligence.paper_broker import PaperBroker
+from intelligence.session_filter import SessionFilter, format_bst
 from plugins.backtest_engine.adapter import run_backtest
 from plugins.derivatives_radar.adapter import DerivativesRadarPlugin
 from plugins.macro_regime.adapter import MacroRegimePlugin
@@ -127,8 +140,21 @@ class IntegrationsConfigRequest(BaseModel):
     exchange_provider: str = "bybit_demo"
     bybit_api_key: str = ""
     bybit_api_secret: str = ""
+    binance_api_key: str = ""
+    binance_api_secret: str = ""
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+
+
+class LiveExecuteRequest(BaseModel):
+    pin: str = Field(default="", max_length=64)
+    symbol: str | None = None
+    dossier_id: str | None = None
+    quote_usdt: float | None = Field(default=None, gt=0)
+    stop_loss: float | None = Field(default=None, gt=0)
+    take_profit_1: float | None = Field(default=None, gt=0)
+    take_profit_2: float | None = Field(default=None, gt=0)
+    risk_pct: float = Field(ge=0.005, le=0.01, default=0.005)
 
 
 class BacktestRequest(BaseModel):
@@ -140,11 +166,25 @@ class BacktestRequest(BaseModel):
     strategy: Literal["s_plus_ultra", "sniper_sweep", "trend_momentum"] = "s_plus_ultra"
 
 
+ExecMode = Literal["PAPER", "BINANCE_TESTNET", "LIVE_SPOT"]
+
+
+def normalize_execution_mode(raw: str | None) -> ExecMode:
+    """Fail-closed: anything unrecognised resolves to PAPER."""
+    v = (raw or "").strip().upper().replace("-", "_")
+    if v == "LIVE_SPOT":
+        return "LIVE_SPOT"
+    if v in ("BINANCE_TESTNET", "TESTNET"):
+        return "BINANCE_TESTNET"
+    return "PAPER"
+
+
 def create_app(
     db_path: str | Path | None = None,
     llm_cfg_path: str | Path = "shared_state/llm_config_enc.json",
     integrations_cfg_path: str | Path = "shared_state/integrations_enc.json",
     enable_background_sync: bool | None = None,
+    live_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     resolved_db = db_path or os.environ.get("QUANT_DB_PATH", "shared_state/quant.db")
 
@@ -221,6 +261,10 @@ def create_app(
     sent_tg_keys: dict[str, float] = {}
     tg_poller_holder: dict[str, asyncio.Task[Any] | None] = {"task": None}
 
+    boot_mono = time.monotonic()
+    exec_mode = normalize_execution_mode(os.environ.get("EXECUTION_MODE", "PAPER"))
+    pin_guard = LivePinGuard()
+
     def _notify_telegram_bg(dedupe_key: str, html_text: str, cooldown_sec: float = 86400.0) -> None:
         s = integrations.settings
         if not s.telegram_bot_token or not s.telegram_chat_id:
@@ -236,6 +280,73 @@ def create_app(
             loop.create_task(tg.send_alert(html_text))
         except RuntimeError:
             pass
+
+    bn_key, bn_sec = integrations.resolve_binance_credentials()
+    live_broker = BinanceLiveSpotBroker(
+        kb=kb,
+        api_key=bn_key,
+        api_secret=bn_sec,
+        mode=exec_mode,
+        transport=live_transport,
+        alert_fn=lambda msg: _notify_telegram_bg(
+            f"live:{msg[:28]}", f"<b>LIVE SPOT DESK:</b> {msg}", cooldown_sec=30.0
+        ),
+    )
+
+    session_filter = SessionFilter()
+    discipline_guard = DisciplineGuard(kb=kb)
+    macro_scout = MacroScoutBot(
+        intermarket=IntermarketFeed(),
+        calendar=EconomicCalendarFeed(state_store=kb),
+        fundamentals=FundamentalSentimentFeed(),
+    )
+    scanner_bot = ScannerBot(
+        sync_worker=sync_worker,
+        fact_builder=fact_builder,
+        council=council,
+        session_filter=session_filter,
+        plugins_provider=_active_plugins,
+    )
+    guardian_bot = RiskPsychGuardianBot(
+        risk_engine=risk_engine,
+        discipline_guard=discipline_guard,
+        kb=kb,
+    )
+    chief_agent = ChiefDeskAgent()
+    copilot_bot = ExecutionCopilotBot(
+        macro_scout=macro_scout,
+        scanner=scanner_bot,
+        guardian=guardian_bot,
+        chief=chief_agent,
+        kb=kb,
+        sync_worker=sync_worker,
+    )
+
+    async def _ensure_pro_brief(force: bool = False) -> ProDecisionBrief:
+        if force or copilot_bot.latest_brief is None:
+            return await copilot_bot.run_desk_cycle(
+                execution_mode=exec_mode,
+                equity_usd=float(state["equity_usd"]),
+            )
+        return copilot_bot.latest_brief
+
+    def _brief_payload(b: ProDecisionBrief) -> dict[str, Any]:
+        out = b.model_dump(mode="json")
+        lines = [str(x) for x in b.four_line_brief][:4]
+        while len(lines) < 4:
+            lines.append("—")
+        sess = b.session_summary or {}
+        mac = b.macro_summary or {}
+        out.update(
+            {
+                "top_symbol": b.top_pick_symbol,
+                "brief_lines": lines,
+                "spot_short_warning": b.short_spot_warning,
+                "session_label": str(sess.get("session_name") or sess.get("killzone") or "—"),
+                "macro_stance": str(mac.get("macro_stance") or "NEUTRAL"),
+            }
+        )
+        return out
 
     def _enrich_pending_orders(
         orders: list[dict[str, Any]], prices: dict[str, float]
@@ -317,10 +428,11 @@ def create_app(
             armed_cnt = len(kb.list_pending_orders(status="ARMED"))
             open_cnt = len(kb.list_open_positions(prices))
             return (
-                f"<b>ApexQuantLab v8.0 S+</b> | KS={risk_engine.kill_switch_state}\n"
+                f"<b>ApexQuantLab v9.0 PRO DESK</b> | Mode={exec_mode} | "
+                f"KS={risk_engine.kill_switch_state}\n"
                 f"Equity: ${acc['current_equity_usd']} | Day: {acc['daily_pnl_pct']}%\n"
                 f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}% / 2.50% | "
-                f"Open: {open_cnt} | Armed: {armed_cnt}"
+                f"Open: {open_cnt} | Armed: {armed_cnt} | {format_bst()}"
             )
 
         def _scan() -> str:
@@ -388,9 +500,74 @@ def create_app(
                 f"Heat: {kb.get_open_portfolio_heat_pct()*100:.2f}%."
             )
 
-        def _kill() -> str:
+        async def _kill() -> str:
             risk_engine.trigger_kill_switch("SOFT")
-            return "SOFT Kill-Switch activated via Telegram. Type RESUME in Dashboard to clear."
+            canceled_note = ""
+            if exec_mode != "PAPER" and live_broker.api_key:
+                cres = await live_broker.cancel_all_open_orders()
+                canceled_note = f" | Canceled Live Orders: {len(cres.get('canceled_symbols', []))}"
+            return (
+                f"SOFT Kill-Switch activated via Telegram{canceled_note}. "
+                f"Type RESUME in Dashboard to clear. ({format_bst()})"
+            )
+
+        async def _brief() -> str:
+            b = await _ensure_pro_brief(force=True)
+            p = _brief_payload(b)
+            lines = "\n".join(p["brief_lines"])
+            return (
+                f"<b>[{b.action}] {b.top_pick_symbol}</b> ({b.timestamp_bst})\n"
+                f"{lines}\n"
+                f"<i>Early Inv:</i> {b.early_invalidation}"
+            )
+
+        async def _macro() -> str:
+            b = await _ensure_pro_brief(force=False)
+            mc = copilot_bot.latest_macro_context or {}
+            sess = session_filter.evaluate()
+            return (
+                f"<b>Macro &amp; Session Desk</b> ({b.timestamp_bst})\n"
+                f"Stance: <b>{mc.get('macro_stance', 'NEUTRAL')}</b> | "
+                f"Blackout: <b>{mc.get('in_blackout', False)}</b>\n"
+                f"Stables: {mc.get('liquidity_regime', 'FLAT')} "
+                f"({float(mc.get('stablecoin_7d_change_pct') or 0.0):+.2f}%) | "
+                f"F&amp;G: {mc.get('fear_greed_value', 50)}\n"
+                f"Session: {sess.get('session_name', '—')} ({sess.get('killzone', 'NONE')})"
+            )
+
+        def _psych() -> str:
+            prices = sync_worker.current_prices()
+            acc = paper_broker.account_summary(prices)
+            d = discipline_guard.evaluate(current_equity_usd=float(acc["current_equity_usd"]))
+            return (
+                f"<b>Risk &amp; Discipline Guard</b> ({format_bst()})\n"
+                f"Trades Today (UTC): {d['trades_today_utc']}/{d['max_trades_per_day']} | "
+                f"Tilt Cooldown Left: {d['tilt_cooldown_remaining_min']}m\n"
+                f"Tilt Lock: {d['in_tilt_cooldown']} | DD: {d['drawdown_from_peak_pct']}%\n"
+                f"Hard Vetoes: {', '.join(d['hard_vetoes']) or 'CLEAR'}"
+            )
+
+        async def _agents() -> str:
+            b = await _ensure_pro_brief(force=False)
+            rows = "\n".join(
+                f"• <b>{hb.name}</b> [{hb.status}]: {hb.headline}"
+                for hb in b.agent_heartbeats
+            )
+            return f"<b>5-Agent Desk Heartbeats</b> ({b.timestamp_bst})\n{rows}"
+
+        def _weekly() -> str:
+            w = copilot_bot.generate_weekly_audit()
+            return f"<b>Weekly Desk Audit</b> ({w['timestamp_bst']})\n{w['summary']}"
+
+        def _live_status() -> str:
+            has_k = bool(live_broker.api_key and live_broker.api_secret)
+            intents = kb.list_live_intents(limit=5)
+            return (
+                f"<b>Live Spot Co-Pilot</b> ({format_bst()})\n"
+                f"Mode: <b>{exec_mode}</b> | Region OK: <b>{live_broker.region_ok}</b>\n"
+                f"Binance Keys: {'CONFIGURED' if has_k else 'NONE'} | "
+                f"Recent Intents: {len(intents)}"
+            )
 
         def _decision(action: str, dossier_id: str) -> str:
             d: TradeDossier = state["latest_dossier"]
@@ -485,6 +662,12 @@ def create_app(
             "lock_be_fn": _lock_be,
             "trigger_kill_fn": _kill,
             "on_decision_fn": _decision,
+            "get_brief_fn": _brief,
+            "get_macro_fn": _macro,
+            "get_psych_fn": _psych,
+            "get_agents_fn": _agents,
+            "get_weekly_fn": _weekly,
+            "get_live_status_fn": _live_status,
         }
 
     def _on_ws_tick(sym: str, price: float) -> None:
@@ -554,6 +737,16 @@ def create_app(
                 pass
             await asyncio.sleep(60.0)
 
+    async def _live_reconcile_loop() -> None:
+        while True:
+            try:
+                await live_broker.reconcile_positions()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(30.0)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bg_tasks: list[asyncio.Task[Any]] = []
@@ -573,9 +766,19 @@ def create_app(
             )
             bg_tasks.append(asyncio.create_task(_autonomous_s_plus_radar_loop()))
             _ensure_telegram_poller()
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                copilot_bot.start_background_loop(900.0)
+            if exec_mode != "PAPER" and live_broker.api_key and live_broker.api_secret:
+                try:
+                    await live_broker.sync_time_and_region()
+                    await live_broker.recover_pending_intents()
+                except Exception:
+                    pass
+                bg_tasks.append(asyncio.create_task(_live_reconcile_loop()))
         try:
             yield
         finally:
+            copilot_bot.stop_background_loop()
             if tg_poller_holder["task"] is not None:
                 tg_poller_holder["task"].cancel()
                 bg_tasks.append(tg_poller_holder["task"])
@@ -588,8 +791,8 @@ def create_app(
                     pass
 
     app = FastAPI(
-        title="Agent-Native Modular Quant OS v8.0",
-        version="8.0.0",
+        title="Agent-Native Modular Quant OS v9.0",
+        version="9.0.0",
         lifespan=lifespan,
     )
 
@@ -673,9 +876,9 @@ def create_app(
     @app.get("/manifest.webmanifest", include_in_schema=False)
     async def pwa_manifest() -> Response:
         manifest = {
-            "name": "ApexQuantLab — S+ Crypto Quant Terminal",
+            "name": "ApexQuantLab — v9.0 Pro Desk Quant Terminal",
             "short_name": "ApexQuantLab",
-            "description": "Real-Time S+ ULTRA Crypto Quant & Google AI Pro Decision Terminal",
+            "description": "Autonomous Multi-Agent Quant & Live Spot Co-Pilot Terminal",
             "start_url": "/",
             "display": "standalone",
             "background_color": "#020617",
@@ -695,18 +898,38 @@ def create_app(
     @app.get("/sw.js", include_in_schema=False)
     async def pwa_service_worker() -> Response:
         js = (
+            "const CACHE_V9 = 'apex-quant-v9.0.0';\n"
+            "const NETWORK_ONLY = ['/api/live/', '/api/pro-brief', '/api/stream', '/api/health'];\n"
             "self.addEventListener('install', () => self.skipWaiting());\n"
             "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
-            "self.addEventListener('fetch', () => {});\n"
+            "self.addEventListener('fetch', (e) => {\n"
+            "  const u = new URL(e.request.url);\n"
+            "  if (NETWORK_ONLY.some((p) => u.pathname.startsWith(p))) {\n"
+            "    e.respondWith(fetch(e.request));\n"
+            "  }\n"
+            "});\n"
         )
         return Response(content=js, media_type="application/javascript")
+
+    @app.get("/pro_desk_v9.js", include_in_schema=False)
+    async def pro_desk_js() -> Response:
+        js_path = Path("dashboard/ui/pro_desk_v9.js")
+        return Response(
+            content=js_path.read_text(encoding="utf-8"),
+            media_type="application/javascript",
+        )
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
         return {
+            "status": "ok",
             "ok": True,
-            "version": "8.0.0",
-            "mode": "demo_only",
+            "version": "9.0.0",
+            "mode": "live_spot_copilot",
+            "execution_mode": exec_mode,
+            "region_ok": live_broker.region_ok,
+            "region_status": live_broker.region_status,
+            "uptime_sec": int(time.monotonic() - boot_mono),
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
             "ws_source": ws_stream.active_ws_source,
@@ -882,7 +1105,14 @@ def create_app(
         attr_by_id = {a["module_id"]: a for a in plugin_attr}
 
         return {
-            "version": "8.0.0",
+            "version": "9.0.0",
+            "execution_mode": exec_mode,
+            "region_ok": live_broker.region_ok,
+            "pro_brief": (
+                _brief_payload(copilot_bot.latest_brief)
+                if copilot_bot.latest_brief is not None
+                else None
+            ),
             "symbol": sym,
             "timeframe": tf,
             "change_24h_pct": ticker_24h["change_24h_pct"],
@@ -1570,14 +1800,18 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
+        canceled: list[str] = []
         if req.action in ("SOFT", "HARD"):
             risk_engine.trigger_kill_switch(req.action)
+            if exec_mode != "PAPER" and live_broker.api_key:
+                cres = await live_broker.cancel_all_open_orders()
+                canceled = list(cres.get("canceled_symbols", []))
         else:
             if not risk_engine.resume_kill_switch(req.confirmation):
                 raise HTTPException(
                     status_code=400, detail="Type exact RESUME to clear kill-switch"
                 )
-        return {"kill_switch": risk_engine.kill_switch_state}
+        return {"kill_switch": risk_engine.kill_switch_state, "canceled_live_symbols": canceled}
 
     @app.post("/api/plugins/{module_id}/toggle")
     async def toggle_plugin(
@@ -1669,6 +1903,16 @@ def create_app(
             if req.bybit_api_secret and "••••" not in req.bybit_api_secret
             else cur.bybit_api_secret
         )
+        bn_k = (
+            req.binance_api_key
+            if req.binance_api_key and "••••" not in req.binance_api_key
+            else cur.binance_api_key
+        )
+        bn_s = (
+            req.binance_api_secret
+            if req.binance_api_secret and "••••" not in req.binance_api_secret
+            else cur.binance_api_secret
+        )
         tg_tok = (
             req.telegram_bot_token
             if req.telegram_bot_token and "••••" not in req.telegram_bot_token
@@ -1679,10 +1923,13 @@ def create_app(
                 exchange_provider=req.exchange_provider,
                 bybit_api_key=b_key,
                 bybit_api_secret=b_sec,
+                binance_api_key=bn_k,
+                binance_api_secret=bn_s,
                 telegram_bot_token=tg_tok,
                 telegram_chat_id=req.telegram_chat_id or cur.telegram_chat_id,
             )
         )
+        live_broker.configure_credentials(*integrations.resolve_binance_credentials())
         _ensure_telegram_poller()
         return masked
 
@@ -1703,7 +1950,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            "ApexQuantLab v8.0 S+ ULTRA Test Alert (Demo Only)"
+            f"ApexQuantLab v9.0 PRO DESK Test Alert (Mode={exec_mode}, {format_bst()})"
         )
 
     @app.post("/api/telegram/webhook")
@@ -1711,6 +1958,136 @@ def create_app(
         s = integrations.settings
         tg = TelegramSync(s.telegram_bot_token, s.telegram_chat_id)
         return await tg.handle_update(update, **_tg_callbacks())
+
+    @app.get("/api/pro-brief")
+    async def get_pro_brief(
+        refresh: bool = False,
+        _user: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        b = await _ensure_pro_brief(force=refresh)
+        return _brief_payload(b)
+
+    @app.get("/api/top-pick")
+    async def get_top_pick(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        b = await _ensure_pro_brief(force=False)
+        ranked = list(copilot_bot.latest_ranked_candidates or [])
+        top = (
+            ranked[0]
+            if ranked
+            else {
+                "symbol": b.top_pick_symbol,
+                "setup_grade": b.setup_grade,
+                "confluence_score": b.confluence_score,
+            }
+        )
+        return {
+            "top_pick": top,
+            "ranked_candidates": ranked,
+            "timestamp_bst": b.timestamp_bst,
+        }
+
+    @app.get("/api/macro-desk")
+    async def get_macro_desk(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        await _ensure_pro_brief(force=False)
+        mc = dict(copilot_bot.latest_macro_context or {})
+        mc["session"] = session_filter.evaluate()
+        return mc
+
+    @app.get("/api/agents/status")
+    async def get_agents_status(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        b = await _ensure_pro_brief(force=False)
+        return {
+            "agents": [hb.model_dump(mode="json") for hb in b.agent_heartbeats],
+            "timestamp_bst": b.timestamp_bst,
+        }
+
+    @app.get("/api/audit/weekly")
+    async def get_weekly_audit(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        return copilot_bot.generate_weekly_audit()
+
+    @app.get("/api/readiness")
+    async def get_readiness(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        return copilot_bot.compute_readiness_meter()
+
+    @app.get("/api/live/account")
+    async def get_live_account(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        masked = integrations.get_masked()
+        has_keys = bool(live_broker.api_key and live_broker.api_secret)
+        pin_locked, lock_rem = pin_guard.is_locked()
+        balances: dict[str, Any] = {}
+        if exec_mode != "PAPER" and has_keys:
+            try:
+                balances = await live_broker.fetch_account_balances()
+            except Exception:
+                balances = {}
+        return {
+            "execution_mode": exec_mode,
+            "has_binance_keys": has_keys,
+            "binance_api_key_masked": masked.get("binance_api_key", ""),
+            "region_ok": live_broker.region_ok,
+            "region_status": live_broker.region_status,
+            "pin_configured": bool(pin_guard._resolve_expected()),
+            "pin_locked": pin_locked,
+            "pin_lock_remaining_sec": lock_rem,
+            "balances": balances,
+            "live_intents": kb.list_live_intents(limit=25),
+        }
+
+    @app.post("/api/live/execute")
+    async def live_execute(
+        req: LiveExecuteRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        pin_ok, pin_reason = pin_guard.verify(req.pin)
+        if not pin_ok:
+            code = 429 if pin_reason == "PIN_LOCKED_15M" else 403
+            raise HTTPException(status_code=code, detail=pin_reason)
+
+        if exec_mode == "PAPER":
+            raise HTTPException(
+                status_code=400,
+                detail="EXECUTION_MODE=PAPER blocks live orders (set BINANCE_TESTNET or LIVE_SPOT)",
+            )
+        if risk_engine.kill_switch_state != "ACTIVE":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Kill-Switch is {risk_engine.kill_switch_state}; live execution blocked",
+            )
+
+        b = await _ensure_pro_brief(force=False)
+        if req.symbol is None and b.side == "SHORT":
+            raise HTTPException(
+                status_code=400,
+                detail="Spot mode does not support leveraged SHORT entries",
+            )
+
+        sym = req.symbol or b.top_pick_symbol
+        entry_ref = b.entry_price or sync_worker.current_prices().get(sym, 0.0)
+        sl = req.stop_loss if req.stop_loss is not None else (b.stop_loss or entry_ref * 0.98)
+        tp1 = (
+            req.take_profit_1
+            if req.take_profit_1 is not None
+            else (b.take_profit_1 or entry_ref * 1.02)
+        )
+        tp2 = req.take_profit_2 if req.take_profit_2 is not None else b.take_profit_2
+        quote_usdt = float(req.quote_usdt if req.quote_usdt is not None else 50.0)
+        dossier_id = req.dossier_id or b.dossier_id or str(uuid4())
+
+        res = await live_broker.execute_spot_long(
+            dossier_id=dossier_id,
+            symbol=sym,
+            quote_usdt=quote_usdt,
+            stop_loss=sl,
+            take_profit_1=tp1,
+            take_profit_2=tp2,
+        )
+        if not res.get("ok"):
+            raise HTTPException(
+                status_code=400,
+                detail=str(res.get("error") or res.get("reason") or "Live execution rejected"),
+            )
+        return res
 
     @app.post("/api/backtest")
     async def run_backtest_endpoint(

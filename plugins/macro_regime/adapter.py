@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from core.interfaces import BasePlugin
 from core.schemas import MarketSnapshot, PluginSignal
 
 
 class MacroRegimePlugin(BasePlugin):
+    """Pure deterministic macro & intermarket regime scorer (no_network_calls)."""
+
     module_id = "macro_regime"
 
     def __init__(self, events_path: str | Path = "config/events_calendar.json") -> None:
@@ -28,6 +31,32 @@ class MacroRegimePlugin(BasePlugin):
 
     async def analyze(self, snapshot: MarketSnapshot) -> PluginSignal:
         now = snapshot.timestamp_utc or datetime.now(timezone.utc)
+        ctx: dict[str, Any] = snapshot.macro_context or {}
+
+        if ctx.get("black_swan_active"):
+            reason = str(ctx.get("black_swan_reason") or "Systemic Black Swan")
+            return PluginSignal(
+                module_id=self.module_id,
+                score=10.0,
+                bias="BEARISH",
+                confidence=0.98,
+                summary=f"BLACK_SWAN active ({reason[:80]})",
+                veto_reason="BLACK_SWAN_CATALYST",
+                metrics={"regime": "BLACK_SWAN", "macro_event_name": reason[:80]},
+            )
+
+        if ctx.get("in_blackout"):
+            ev_name = str(ctx.get("active_event") or "USD High-Impact News")
+            return PluginSignal(
+                module_id=self.module_id,
+                score=20.0,
+                bias="NEUTRAL",
+                confidence=0.95,
+                summary=f"MACRO_BLACKOUT active ({ev_name} -30m/+15m)",
+                veto_reason="VETO_MACRO_EVENT_WINDOW",
+                metrics={"regime": "MACRO_EVENT", "macro_event_name": ev_name},
+            )
+
         macro_active, macro_name = self._check_macro_event(now)
         if macro_active:
             return PluginSignal(
@@ -61,16 +90,39 @@ class MacroRegimePlugin(BasePlugin):
                 regime = "RANGE"
                 score = 55.0
 
-        bias = (
-            "BULLISH"
-            if regime == "TREND_UP"
-            else ("BEARISH" if regime == "TREND_DOWN" else "NEUTRAL")
-        )
+        stance = str(ctx.get("macro_stance") or "NEUTRAL").upper()
+        liq = str(ctx.get("liquidity_regime") or "FLAT").upper()
+        if stance == "RISK_ON":
+            score += 6.0
+        elif stance == "RISK_OFF":
+            score -= 8.0
+        if liq == "EXPANDING":
+            score += 4.0
+        elif liq == "CONTRACTING":
+            score -= 4.0
+        score = max(0.0, min(100.0, round(score, 2)))
+
+        if regime == "TREND_UP" or (stance == "RISK_ON" and score >= 65.0):
+            bias = "BULLISH"
+        elif regime == "TREND_DOWN" or (stance == "RISK_OFF" and score <= 45.0):
+            bias = "BEARISH"
+        else:
+            bias = "NEUTRAL"
+
+        summary_parts = [f"Regime={regime}"]
+        if ctx:
+            summary_parts.append(f"Macro={stance}")
+            summary_parts.append(f"Stables={liq}")
         return PluginSignal(
             module_id=self.module_id,
             score=score,
             bias=bias,
-            confidence=0.7,
-            summary=f"Regime={regime}",
-            metrics={"regime": regime, "macro_event_name": None},
+            confidence=0.75 if ctx else 0.7,
+            summary=", ".join(summary_parts),
+            metrics={
+                "regime": regime,
+                "macro_event_name": None,
+                "macro_stance": stance,
+                "liquidity_regime": liq,
+            },
         )

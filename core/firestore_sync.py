@@ -313,4 +313,40 @@ class FirestoreSync:
                 )
                 counts["pending_orders"] += 1
 
+            intent_docs = self.list_docs("live_order_intents")
+            counts["live_order_intents"] = 0
+            for d in intent_docs:
+                if not d.get("client_order_id") or not d.get("symbol"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO live_order_intents (
+                        client_order_id, dossier_id, symbol, mode, quote_order_qty,
+                        executed_qty, avg_fill_price, stop_loss, take_profit_1, take_profit_2,
+                        oco1_list_id, oco2_list_id, tp1_shifted_be, status, note,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(d["client_order_id"]),
+                        str(d.get("dossier_id") or ""),
+                        str(d["symbol"]),
+                        str(d.get("mode") or "BINANCE_TESTNET"),
+                        float(d.get("quote_order_qty") or 0.0),
+                        float(d.get("executed_qty") or 0.0),
+                        float(d.get("avg_fill_price") or 0.0),
+                        float(d.get("stop_loss") or 0.0),
+                        float(d.get("take_profit_1") or 0.0),
+                        float(d["take_profit_2"]) if d.get("take_profit_2") is not None else None,
+                        str(d["oco1_list_id"]) if d.get("oco1_list_id") else None,
+                        str(d["oco2_list_id"]) if d.get("oco2_list_id") else None,
+                        int(d.get("tp1_shifted_be") or 0),
+                        str(d.get("status") or "INTENT_PENDING"),
+                        str(d.get("note") or ""),
+                        str(d.get("created_at") or ""),
+                        str(d.get("updated_at") or d.get("created_at") or ""),
+                    ),
+                )
+                counts["live_order_intents"] += 1
+
         return counts

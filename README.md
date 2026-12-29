@@ -1,6 +1,6 @@
-# Agent-Native Modular Quant OS (v8.0.0 — Institutional 4-TF Structure, Smart Trigger Execution, Correlation Guard & Cloud Persistence)
+# Agent-Native Modular Quant OS (v9.0.0 — Zero-Loophole Live Binance Spot & Autonomous Multi-Agent Trading Desk)
 
-Institutional-grade, real-data **Crypto Quant & AI Decision Terminal** built strictly for **Paper/Demo Mode** and **Co-Pilot Human-in-the-Loop** execution — designed to run at **\$0/month** on Google Cloud Starter Tier + Firestore Enterprise with your existing **Google AI Pro** account and **zero paid third-party APIs**.
+Institutional-grade, real-data **Crypto Quant & Autonomous 5-Agent Trading Desk** with **Paper/Demo Mode by default** (`EXECUTION_MODE=PAPER`) and an opt-in **Human-in-the-Loop Binance Spot Live Co-Pilot** (`BINANCE_TESTNET` / `LIVE_SPOT`) protected by constant-time PIN + 15m lockout, Basic Auth + CSRF, and 7 live fail-safes — designed to run at **\$0/month** on Google Cloud Run Starter Tier + Firestore Enterprise.
 
 ## Quick Start
 ```bash
@@ -8,15 +8,14 @@ Institutional-grade, real-data **Crypto Quant & AI Decision Terminal** built str
 ```
 Open `http://127.0.0.1:8000` (user: `admin`, password in `.env`).
 
-## Highlights (`v8.0.0`)
-- **4-Timeframe (`1D/4H/1H/15M`) Market Structure, Volume Profile & FVG (`core/indicators.py`, `plugins/market_structure/adapter.py`, `plugins/ta_indicators/adapter.py`):**
-  - 24-bin Volume Profile (`POC`, `VAH`, `VAL` enclosing 70% value area), unmitigated 3-candle Bullish/Bearish Fair Value Gaps (`FVG`), `1D` `PDH/PDL` liquidity sweep detection, `1D/4H/1H/15M` MTF bias stack, symmetric `ConfluenceGate` `SHORT` alignment (`score <= 48.0`), and live `VP (POC)` & `FVG` Pro Chart overlays.
-- **Smart Armed Conditional Trigger Orders & 6 bps Fee Realism (`intelligence/paper_broker.py`, `intelligence/knowledge_base.py`, `dashboard/api/app.py`, `dashboard/ui/index.html`):**
-  - 1-Tap **`Arm @ Trigger`** (`POST /api/orders/arm`) persists conditional pullback/breakout orders (`ARMED -> FILLED / INVALIDATED / CANCELED / EXPIRED`) to SQLite + Cloud Firestore, evaluated on every live WebSocket tick with automatic invalidation before entry, live `RiskEngine` re-check at fill, `TP1=1.0R` (`50%` partial + fee-covered `BE+` lock), `TP2=2.5R` runner, `6 bps` entry/exit fee realism, and UTC-anchored daily equity baselines.
-- **72h Cross-Pair Return Correlation Guard & 10-Pair Audited Walk-Forward Edge (`core/risk_engine.py`, `config/empirical_edge_v8.json`, `reports/backtest_v8_10pairs.md`):**
-  - Timestamp-aligned 72-bar Pearson return correlation across all 10 live WebSocket pairs; enforces `VETO_HIGH_CORRELATION_CLUSTER` when open + new same-side exposure across correlated peers (`corr >= 0.82`) exceeds `1.50%` equity risk.
-  - Audited `43,000` real 1H candles (`4,300` bars × 10 pairs) with 70/30 Walk-Forward OOS + 500x Monte Carlo (`TIER_1`: `BTC, ETH, SOL, BNB, AVAX, SUI`; `CAUTION`: `XRP, LINK, DOGE, ADA`), plus 1-Tap **`Scan All 10`** (`POST /api/scan-all` `scope="all"`).
-- **Cloud-Persistent Fernet Settings, Unbiased Brier Calibration & 2-Way Telegram Co-Pilot (`connectors/llm/universal_llm.py`, `connectors/integrations_store.py`, `core/registry.py`, `connectors/social/telegram_sync.py`):**
-  - Deterministic PBKDF2-HMAC-SHA256 Fernet key derivation + Firestore `system_state` mirroring for LLM keys, Telegram/Bybit Demo integrations, and Plugin weights across Cloud Run scale-to-zero cold starts, hot-reloaded Telegram poller (`/status`, `/scan`, `/scan10`, `/positions`, `/orders`, `/be`, `/kill`, and live risk-checked `approve:<id>`), unbiased directional outcome scoring, and per-plugin empirical hit-rate attribution.
+## Highlights (`v9.0.0`)
+- **5-Agent Autonomous Trading Desk (`agents/`):**
+  - `MacroScoutBot` (DXY/QQQ/US10Y/Gold intermarket, ForexFactory high-impact USD news blackout, DeFiLlama stablecoin 7d flow + Fear & Greed), `ScannerBot` (10-pair MTF S+ ULTRA & ICT Killzone ranking), `RiskPsychGuardianBot` (Tilt Lock, 3/day cap, FOMO/spread/vol guard, drawdown throttle), `ChiefDeskAgent` (synthesizes a single strict `ProDecisionBrief` with 4-line brief, BST timestamp, and early invalidation), and `ExecutionCopilotBot` (15m autonomous desk loop, 7-day weekly audit, 5-gate Live Spot Readiness Meter).
+- **Zero-Loophole Binance Spot Live Broker (`connectors/exchanges/binance_live_spot.py`, `connectors/exchanges/binance_spot_filters.py`):**
+  - Strict `EXECUTION_MODE` (`PAPER` default, `BINANCE_TESTNET`, `LIVE_SPOT`), `LivePinGuard` (constant-time `hmac.compare_digest` + 5-attempt 15-minute lockout), Binance `PRICE_FILTER`/`LOT_SIZE`/`NOTIONAL`/`PERCENT_PRICE_BY_SIDE` precision rounding, server-time offset sync, region-block (`451`) detection, idempotent `clientOrderId` intent ledger (`live_order_intents` in SQLite + Firestore), Split-2× OCO (`50% TP1 + 50% TP2` with unified SL), startup intent recovery, and 30s position reconciliation.
+- **v9.0 Pro Desk PWA UI & Strict Telegram Co-Pilot (`dashboard/ui/index.html`, `dashboard/ui/pro_desk_v9.js`, `connectors/social/telegram_sync.py`):**
+  - Top-of-page **Pro Desk Card** (4-line brief, 5 agent heartbeat pills, BST timestamps, **Focus Mode** toggle, **Live Spot Order PIN modal**), **Lab Readiness Meter** (5 hard gates) & **7-Day Weekly Audit**, network-only `/sw.js` (`apex-quant-v9.0.0`) for `/api/live/` and `/api/pro-brief`, strict Telegram `chat_id` lock, and BST commands (`/brief`, `/macro`, `/psych`, `/agents`, `/weekly`, `/live_status`, `/kill`).
+- **Inherited Institutional Core (`v8.0`):**
+  - 4-TF (`1D/4H/1H/15M`) SMC Volume Profile & FVG, Armed Conditional Trigger Orders, 72h Cross-Pair Return Correlation Guard, Cloud-Persistent Fernet credentials, and SHA-256 locked `config/risk_limits.json`.
 
 See [docs/USER_GUIDE.md](docs/USER_GUIDE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [design-system/apex-quant-lab/MASTER.md](design-system/apex-quant-lab/MASTER.md).

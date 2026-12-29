@@ -6,8 +6,17 @@ from typing import Any, Callable
 import httpx
 
 
+async def _call_maybe_async(fn: Callable[[], Any] | None, fallback: str) -> str:
+    if fn is None:
+        return fallback
+    res = fn()
+    if asyncio.iscoroutine(res):
+        return str(await res)
+    return str(res)
+
+
 class TelegramSync:
-    """Two-way Co-Pilot Telegram notifier, webhook & getUpdates long-polling (Demo Mode only)."""
+    """Two-way Co-Pilot Telegram notifier, webhook & getUpdates long-polling (v9.0 Pro Desk)."""
 
     def __init__(
         self,
@@ -16,8 +25,13 @@ class TelegramSync:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.bot_token = bot_token
-        self.chat_id = chat_id
+        self.chat_id = str(chat_id or "").strip()
         self.transport = transport
+
+    def _is_authorized_chat(self, sender_chat_id: Any) -> bool:
+        configured = str(self.chat_id or "").strip()
+        incoming = str(sender_chat_id or "").strip()
+        return bool(configured and incoming and incoming == configured)
 
     async def send_alert(
         self,
@@ -56,7 +70,7 @@ class TelegramSync:
         """Send an interactive Co-Pilot alert with 1-tap Approve / Reject buttons."""
         tp2_part = f" | TP2: <code>{tp2}</code>" if tp2 else ""
         text = (
-            f"<b>[{verdict}] {symbol}</b> (DEMO v8.0)\n"
+            f"<b>[{verdict}] {symbol}</b> (PRO DESK v9.0)\n"
             f"Confluence: <b>{confluence_score:.1f}/100</b> | R:R: <b>1:{rr_ratio:.2f}</b>\n"
             f"Entry: <code>{entry}</code> | SL: <code>{stop_loss}</code> | "
             f"TP1: <code>{tp1}</code>{tp2_part}"
@@ -83,25 +97,32 @@ class TelegramSync:
         get_scan10_fn: Callable[[], Any] | None = None,
         get_orders_fn: Callable[[], str] | None = None,
         lock_be_fn: Callable[[], str] | None = None,
+        get_brief_fn: Callable[[], Any] | None = None,
+        get_macro_fn: Callable[[], Any] | None = None,
+        get_psych_fn: Callable[[], Any] | None = None,
+        get_agents_fn: Callable[[], Any] | None = None,
+        get_weekly_fn: Callable[[], Any] | None = None,
+        get_live_status_fn: Callable[[], Any] | None = None,
     ) -> dict[str, Any]:
-        """Authorize sender chat_id and dispatch v8.0 Telegram commands & callbacks."""
+        """Strictly verify configured chat_id and dispatch v9.0 Telegram commands & callbacks."""
         cb = update.get("callback_query")
         if cb:
-            sender_chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-            if self.chat_id and sender_chat != str(self.chat_id):
+            sender_chat = cb.get("message", {}).get("chat", {}).get("id", "")
+            if not self._is_authorized_chat(sender_chat):
                 return {"ok": False, "error": "Unauthorized chat_id"}
             data = str(cb.get("data", ""))
             if ":" in data:
                 action, dossier_id = data.split(":", 1)
                 if action in ("approve", "reject"):
-                    reply = on_decision_fn(action, dossier_id)
+                    raw_dec = on_decision_fn(action, dossier_id)
+                    reply = await raw_dec if asyncio.iscoroutine(raw_dec) else str(raw_dec)
                     await self.send_alert(reply)
                     return {"ok": True, "action": action, "reply": reply}
             return {"ok": False, "error": "Unknown callback_data"}
 
         msg = update.get("message", {})
-        sender_chat = str(msg.get("chat", {}).get("id", ""))
-        if self.chat_id and sender_chat != str(self.chat_id):
+        sender_chat = msg.get("chat", {}).get("id", "")
+        if not self._is_authorized_chat(sender_chat):
             return {"ok": False, "error": "Unauthorized chat_id"}
 
         text = str(msg.get("text", "")).strip()
@@ -111,18 +132,33 @@ class TelegramSync:
         elif cmd == "/scan":
             reply = get_scan_fn()
         elif cmd == "/scan10":
-            raw_res = get_scan10_fn() if get_scan10_fn is not None else get_scan_fn()
-            reply = await raw_res if asyncio.iscoroutine(raw_res) else str(raw_res)
+            reply = await _call_maybe_async(get_scan10_fn, get_scan_fn())
         elif cmd == "/positions":
             reply = get_positions_fn()
         elif cmd == "/orders":
             reply = get_orders_fn() if get_orders_fn is not None else "No armed trigger orders."
         elif cmd == "/be":
             reply = lock_be_fn() if lock_be_fn is not None else "No open positions to lock BE."
+        elif cmd == "/brief":
+            reply = await _call_maybe_async(get_brief_fn, "Desk brief unavailable.")
+        elif cmd == "/macro":
+            reply = await _call_maybe_async(get_macro_fn, "Macro desk unavailable.")
+        elif cmd == "/psych":
+            reply = await _call_maybe_async(get_psych_fn, "Discipline guard unavailable.")
+        elif cmd == "/agents":
+            reply = await _call_maybe_async(get_agents_fn, "Agent heartbeats unavailable.")
+        elif cmd == "/weekly":
+            reply = await _call_maybe_async(get_weekly_fn, "Weekly audit unavailable.")
+        elif cmd == "/live_status":
+            reply = await _call_maybe_async(get_live_status_fn, "Live status unavailable.")
         elif cmd == "/kill":
-            reply = trigger_kill_fn()
+            raw_kill = trigger_kill_fn()
+            reply = await raw_kill if asyncio.iscoroutine(raw_kill) else str(raw_kill)
         else:
-            reply = "Commands: /status, /scan, /scan10, /positions, /orders, /be, /kill"
+            reply = (
+                "Commands: /brief, /macro, /psych, /agents, /weekly, /live_status, "
+                "/status, /scan, /scan10, /positions, /orders, /be, /kill"
+            )
 
         await self.send_alert(reply)
         return {"ok": True, "command": cmd, "reply": reply}
@@ -150,11 +186,17 @@ class TelegramSync:
         get_status_fn: Callable[[], str],
         get_scan_fn: Callable[[], str],
         get_positions_fn: Callable[[], str],
-        trigger_kill_fn: Callable[[], str],
-        on_decision_fn: Callable[[str, str], str],
+        trigger_kill_fn: Callable[[], Any],
+        on_decision_fn: Callable[[str, str], Any],
         get_scan10_fn: Callable[[], Any] | None = None,
         get_orders_fn: Callable[[], str] | None = None,
         lock_be_fn: Callable[[], str] | None = None,
+        get_brief_fn: Callable[[], Any] | None = None,
+        get_macro_fn: Callable[[], Any] | None = None,
+        get_psych_fn: Callable[[], Any] | None = None,
+        get_agents_fn: Callable[[], Any] | None = None,
+        get_weekly_fn: Callable[[], Any] | None = None,
+        get_live_status_fn: Callable[[], Any] | None = None,
         poll_sleep_sec: float = 2.0,
     ) -> None:
         """Continuously poll Telegram getUpdates while bot_token is configured."""
@@ -179,6 +221,12 @@ class TelegramSync:
                         get_scan10_fn=get_scan10_fn,
                         get_orders_fn=get_orders_fn,
                         lock_be_fn=lock_be_fn,
+                        get_brief_fn=get_brief_fn,
+                        get_macro_fn=get_macro_fn,
+                        get_psych_fn=get_psych_fn,
+                        get_agents_fn=get_agents_fn,
+                        get_weekly_fn=get_weekly_fn,
+                        get_live_status_fn=get_live_status_fn,
                     )
             except asyncio.CancelledError:
                 raise

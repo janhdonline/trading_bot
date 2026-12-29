@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>ApexQuantLab v8.0 — Institutional MTF · Smart Execution · Pro Charts</title>
-  <meta name="description" content="Agent-Native Modular Quant OS v8.0 — 4-TF SMC Volume Profile & FVG, Armed Conditional Trigger Orders, 72h Correlation Guard & Google AI Pro Ready (Paper/Demo Mode)" />
+  <title>ApexQuantLab v9.0 — Autonomous Multi-Agent Pro Desk &amp; Live Spot Co-Pilot</title>
+  <meta name="description" content="Agent-Native Modular Quant OS v9.0 — 5-Agent Autonomous Desk, 4-Line Pro Brief, ICT Killzones, Discipline Shield, and Zero-Loophole Binance Spot Split-OCO Co-Pilot" />
   <meta name="theme-color" content="#020617" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -474,6 +474,129 @@
     a { color: #60a5fa; text-decoration: none; }
     a:hover { text-decoration: underline; }
     .ks-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    /* v9.0 Pro Desk & Live Spot Co-Pilot */
+    .pro-desk-card {
+      background: linear-gradient(135deg, rgba(14, 18, 35, 0.96), rgba(15, 23, 42, 0.92));
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      border-left: 4px solid var(--gold);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+    .pro-desk-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .pro-desk-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pro-top-pick { font-size: 16px; font-weight: 800; letter-spacing: 0.3px; }
+    .pro-desk-meta { font-size: 11.5px; color: var(--muted); }
+    .pro-brief-lines {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+    .pro-brief-line {
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .pro-early-inv {
+      font-size: 11.5px;
+      color: #fbbf24;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.22);
+      border-radius: 8px;
+      padding: 6px 10px;
+    }
+    .pro-agents-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .agent-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      max-width: 100%;
+    }
+    .agent-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .agent-dot.ok { background: var(--green); }
+    .agent-dot.warn { background: var(--gold); }
+    .agent-dot.veto, .agent-dot.error { background: var(--red); }
+    .agent-name { font-weight: 600; }
+    .agent-st { color: var(--muted); font-size: 10px; }
+    .pro-adv-item {
+      font-size: 11.5px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(59, 130, 246, 0.10);
+      border: 1px solid rgba(59, 130, 246, 0.28);
+    }
+    .gate-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .gate-chip {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      background: rgba(2, 6, 23, 0.55);
+    }
+    .gate-chip.ok { border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+    .gate-chip.wait { border-color: rgba(245, 158, 11, 0.35); color: #fde68a; }
+    .live-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(4px);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .live-modal-backdrop.open { display: flex; }
+    .live-modal-box {
+      width: 100%;
+      max-width: min(440px, 92vw);
+      background: #0e1223;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    body.focus-mode .alt-ribbon,
+    body.focus-mode .scanner-strip,
+    body.focus-mode #exec-banner { display: none !important; }
   </style>
 </head>
 <body>
@@ -484,8 +607,8 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         </span>
         <h1>ApexQuantLab</h1>
-        <span class="tag gold">v8.0 S+</span>
-        <span class="tag green">DEMO</span>
+        <span class="tag gold">v9.0 PRO DESK</span>
+        <span id="exec-mode-tag" class="tag green">MODE: PAPER</span>
       </div>
       <div class="hero-ticker">
         <span id="hdr-sym" class="sym">BTC/USDT</span>
@@ -495,6 +618,9 @@
     </div>
 
     <div class="hdr-right">
+      <button class="chip-toggle" id="btn-focus-mode" type="button" title="Toggle Pro Focus Mode (Hide Secondary Noise)">
+        <span id="focus-mode-lbl">FOCUS</span>
+      </button>
       <button class="chip-toggle on" id="btn-sound-toggle" type="button" title="Toggle Alert Audio Chime">
         <svg class="ico ico-sm" aria-hidden="true" viewBox="0 0 24 24" style="vertical-align:-2px;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
         <span id="sound-lbl">ON</span>
@@ -538,6 +664,30 @@
 
   <main>
     <section id="tab-hub" class="tab active">
+      <!-- v9.0 Autonomous Multi-Agent Pro Desk Brief -->
+      <div id="pro-desk-card" class="pro-desk-card">
+        <div class="pro-desk-top">
+          <div class="pro-desk-title">
+            <span id="pro-action-badge" class="tag gold">STAND DOWN</span>
+            <span id="pro-top-pick" class="pro-top-pick mono">BTC/USDT</span>
+            <span id="pro-desk-meta" class="pro-desk-meta">Loading 5-Agent Desk Brief (BST)...</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="btn-refresh-brief" type="button">Refresh Desk</button>
+            <button class="btn" id="btn-live-exec" type="button">Live Spot Order (PIN)</button>
+          </div>
+        </div>
+        <div id="pro-brief-lines" class="pro-brief-lines">
+          <div class="pro-brief-line">1. Macro &amp; Session: Evaluating intermarket &amp; killzone...</div>
+          <div class="pro-brief-line">2. Top Pick: Scanning 10-pair S+ ULTRA candidates...</div>
+          <div class="pro-brief-line">3. Risk &amp; Psychology: Checking Tilt Lock &amp; 3/day cap...</div>
+          <div class="pro-brief-line">4. Execution Stance: Awaiting Chief Desk synthesis...</div>
+        </div>
+        <div id="pro-early-inv" class="pro-early-inv">Early Invalidation: —</div>
+        <div id="pro-agents-strip" class="pro-agents-strip"></div>
+        <div id="pro-advisories"></div>
+      </div>
+
       <!-- Executive 3-Second Verdict Banner -->
       <div id="exec-banner" class="exec-banner">
         <div class="exec-left">
@@ -980,6 +1130,11 @@
           <input id="bybit-key" type="password" placeholder="Demo API Key (No Withdrawals)" />
           <label for="bybit-secret" style="margin-top:8px;">Demo API Secret</label>
           <input id="bybit-secret" type="password" placeholder="Demo API Secret" />
+          <label for="bn-key" style="margin-top:10px;">Binance Spot API Key (Saved: <span id="bn-key-masked" class="mono">none</span>)</label>
+          <input id="bn-key" type="password" placeholder="Binance Spot API Key" />
+          <label for="bn-secret" style="margin-top:8px;">Binance Spot API Secret</label>
+          <input id="bn-secret" type="password" placeholder="Binance Spot API Secret" />
+          <div style="font-size:11px;color:#fbbf24;margin-top:4px;">Spot Trading ONLY &middot; Withdrawals Disabled &middot; Fixed IP Recommended</div>
           <label for="tg-token" style="margin-top:8px;">Telegram Bot Token (Saved: <span id="tg-tok-masked" class="mono">none</span>)</label>
           <input id="tg-token" type="password" placeholder="123456:ABC..." />
           <label for="tg-chat-id" style="margin-top:8px;">Telegram Chat ID</label>
@@ -995,6 +1150,23 @@
     </section>
 
     <section id="tab-journal" class="tab">
+      <div class="panel" id="readiness-panel">
+        <div class="panel-hdr">
+          <span class="panel-title">v9.0 Live Spot Readiness Meter (5 Hard Gates)</span>
+          <span id="readiness-badge" class="tag gold">COLLECTING_DATA</span>
+        </div>
+        <div id="readiness-body" style="font-size:12px;color:var(--muted);">Loading readiness gates...</div>
+      </div>
+
+      <div class="panel" id="weekly-audit-panel">
+        <div class="panel-hdr">
+          <span class="panel-title">7-Day Weekly Desk Audit &amp; Live Spot Intents</span>
+          <span class="tag blue">v9.0 AUDIT</span>
+        </div>
+        <div id="weekly-audit-body" style="font-size:12px;color:var(--muted);">Loading weekly desk audit...</div>
+        <div id="live-intents-preview" style="margin-top:10px;font-size:11.5px;color:var(--muted);">No live intents recorded yet.</div>
+      </div>
+
       <div class="panel">
         <div class="panel-hdr">
           <span class="panel-title">Cross-Pair 72h Return Correlation Guard (&ge; 0.82 Cluster Cap: 1.50%)</span>
@@ -2883,5 +3055,34 @@
 
     refreshState().then(() => connectSSE());
   </script>
+
+  <!-- v9.0 Live Spot Execution PIN Confirmation Modal -->
+  <div id="live-pin-modal" class="live-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="live-modal-title">
+    <div class="live-modal-box">
+      <div class="panel-hdr" style="margin-bottom:0;">
+        <span id="live-modal-title" class="panel-title">Confirm Live Spot Long (Split-OCO)</span>
+        <span class="tag gold">PIN + CSRF</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--muted);">Spot LONG only &middot; Server-side Binance OCO SL + TP1/TP2 &middot; 5 wrong PINs trigger 15m lockout.</div>
+      <label for="live-exec-symbol">Symbol</label>
+      <input id="live-exec-symbol" class="mono" value="BTC/USDT" />
+      <label for="live-exec-usdt">Quote Size (USDT)</label>
+      <input id="live-exec-usdt" type="number" step="1" min="10" value="50" />
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+        <div><label for="live-exec-sl">Stop Loss</label><input id="live-exec-sl" type="number" step="any" /></div>
+        <div><label for="live-exec-tp1">TP1 (50%)</label><input id="live-exec-tp1" type="number" step="any" /></div>
+        <div><label for="live-exec-tp2">TP2 (50%)</label><input id="live-exec-tp2" type="number" step="any" /></div>
+      </div>
+      <label for="live-exec-pin">Live Trade PIN</label>
+      <input id="live-exec-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter LIVE_TRADE_PIN" />
+      <div id="live-exec-status" class="status-msg" role="status"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="btn ghost" id="btn-live-cancel" type="button">Cancel</button>
+        <button class="btn" id="btn-live-confirm" type="button">Execute Spot Long</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/pro_desk_v9.js" defer></script>
 </body>
 </html>

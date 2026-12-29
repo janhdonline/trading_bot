@@ -525,9 +525,9 @@ def test_v80_api_10pair_scan_arm_orders_and_telegram_2way(
     tok = base64.b64encode(b"admin:v80-pass").decode()
     hdrs = {"Authorization": f"Basic {tok}", "X-Requested-With": "quant-ui"}
 
-    # 1. Health check v8.0.0 + 10 WS pairs
+    # 1. Health check v8.0.0+ + 10 WS pairs
     h = client.get("/api/health").json()
-    assert h["version"] == "8.0.0"
+    assert h["version"] == "9.0.0"
     assert h["ws_pairs_count"] == 10
 
     # 2. Save LLM settings without SETTINGS_MASTER_KEY (PBKDF2 fallback)

@@ -103,6 +103,29 @@ CREATE TABLE IF NOT EXISTS pending_orders (
 
 CREATE INDEX IF NOT EXISTS idx_pending_orders_status
     ON pending_orders(status);
+
+CREATE TABLE IF NOT EXISTS live_order_intents (
+    client_order_id TEXT PRIMARY KEY,
+    dossier_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    quote_order_qty REAL NOT NULL,
+    executed_qty REAL NOT NULL DEFAULT 0.0,
+    avg_fill_price REAL NOT NULL DEFAULT 0.0,
+    stop_loss REAL NOT NULL,
+    take_profit_1 REAL NOT NULL,
+    take_profit_2 REAL,
+    oco1_list_id TEXT,
+    oco2_list_id TEXT,
+    tp1_shifted_be INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'INTENT_PENDING',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_order_intents_status
+    ON live_order_intents(status);
 """
 
 
