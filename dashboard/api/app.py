@@ -964,6 +964,11 @@ def create_app(
             "version": "9.0.0",
             "mode": "live_spot_copilot",
             "execution_mode": exec_mode,
+            "testnet_plumbing_banner": (
+                "TESTNET PLUMBING MODE — Real API/OCO flow test (prices differ from Mainnet)"
+                if exec_mode == "BINANCE_TESTNET"
+                else None
+            ),
             "region_ok": live_broker.region_ok,
             "region_status": live_broker.region_status,
             "uptime_sec": int(time.monotonic() - boot_mono),

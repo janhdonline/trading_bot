@@ -132,6 +132,52 @@ def parse_symbol_filters(sym_doc: dict[str, Any]) -> SymbolFilterSpec:
     )
 
 
+def compute_fee_netted_qty(
+    spec: SymbolFilterSpec,
+    executed_qty: float,
+    fills: list[dict[str, Any]] | None = None,
+    free_balance: float | None = None,
+) -> Decimal:
+    """Compute exact OCO-sellable qty after subtracting base-asset commission dust from fills[]."""
+    base_comm = 0.0
+    for f in fills or []:
+        if not isinstance(f, dict):
+            continue
+        c_asset = str(f.get("commissionAsset") or "").upper()
+        if c_asset == spec.base_asset.upper():
+            try:
+                base_comm += float(f.get("commission") or 0.0)
+            except (TypeError, ValueError):
+                pass
+    net = max(0.0, float(executed_qty) - base_comm)
+    if free_balance is not None and free_balance > 0:
+        net = min(net, float(free_balance))
+    return spec.floor_qty(net)
+
+
+def check_pre_entry_sl_survival(
+    spec: SymbolFilterSpec,
+    quote_usdt: float,
+    entry_price: float,
+    stop_loss: float,
+) -> tuple[bool, str]:
+    """Verify post-fee qty at Stop-Loss price still satisfies minNotional * 1.05 before entry."""
+    if entry_price <= 0 or stop_loss <= 0 or quote_usdt <= 0:
+        return False, "Order too small for safe Stop-Loss"
+    est_qty = float(quote_usdt) / float(entry_price)
+    safe_qty = spec.floor_qty(est_qty * 0.999)
+    if safe_qty < spec.min_qty:
+        return False, "Order too small for safe Stop-Loss"
+    sl_notional = float(safe_qty) * float(stop_loss)
+    min_req = float(spec.min_notional) * 1.05
+    if sl_notional < min_req:
+        return False, (
+            f"Order too small for safe Stop-Loss "
+            f"(SL value ${sl_notional:.2f} < min ${min_req:.2f})"
+        )
+    return True, "OK"
+
+
 class LivePinGuard:
     """Constant-time LIVE_TRADE_PIN verifier with 5-attempt / 15-minute lockout."""
 

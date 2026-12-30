@@ -13,6 +13,8 @@ from connectors.exchanges.binance_spot_filters import (
     LivePinGuard,
     SymbolFilterSpec,
     base_asset_of,
+    check_pre_entry_sl_survival,
+    compute_fee_netted_qty,
     make_client_order_id,
     parse_symbol_filters,
     sign_binance_params,
@@ -283,6 +285,27 @@ class BinanceLiveSpotBroker:
                 await self._sleep(0.4 * (attempt + 1))
         return False, None, f"OCO HTTP {r.status_code}: {r.text[:120]}"
 
+    async def fetch_testnet_book_ticker(self, symbol: str) -> dict[str, Any]:
+        """Fetch Testnet's own live bookTicker (never mixing Mainnet prices into Testnet)."""
+        bn_sym = to_binance_symbol(symbol)
+        r = await self._request(
+            "GET",
+            "/api/v3/ticker/bookTicker",
+            {"symbol": bn_sym},
+            signed=False,
+            retries=1,
+            base_url_override=TESTNET_BASE_URL,
+        )
+        if r.status_code == 200:
+            d = r.json() or {}
+            return {
+                "symbol": bn_sym,
+                "bid": float(d.get("bidPrice") or 0.0),
+                "ask": float(d.get("askPrice") or 0.0),
+                "source": "binance_testnet_bookTicker",
+            }
+        return {"symbol": bn_sym, "bid": 0.0, "ask": 0.0, "source": "unavailable"}
+
     async def _attach_protective_oco_or_failsafe(
         self,
         *,
@@ -294,14 +317,36 @@ class BinanceLiveSpotBroker:
         take_profit_1: float,
         take_profit_2: float | None = None,
         dossier_id: str = "",
+        fills: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         spec = await self._ensure_ready_and_filters(symbol)
+        self.kb.upsert_live_intent(
+            client_order_id=client_order_id,
+            dossier_id=dossier_id,
+            symbol=symbol,
+            mode=self.mode,
+            quote_order_qty=round(float(executed_qty) * entry_price, 2),
+            executed_qty=float(executed_qty),
+            avg_fill_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit_1=take_profit_1,
+            take_profit_2=take_profit_2,
+            status="PROTECTING",
+            note="Write-ahead PROTECTING: attaching OCO stop-loss + take-profit",
+        )
         balances = await self.fetch_account_balances()
         free_base = float(balances.get(spec.base_asset, {}).get("free", 0.0))
-        raw_avail = min(free_base, executed_qty) if (free_base > 0 and executed_qty > 0) else (
-            free_base if free_base > 0 else executed_qty * 0.999
-        )
-        net_qty = spec.floor_qty(raw_avail)
+        if fills:
+            net_qty = compute_fee_netted_qty(
+                spec, executed_qty, fills=fills, free_balance=free_base if free_base > 0 else None
+            )
+        else:
+            raw_avail = (
+                min(free_base, executed_qty)
+                if (free_base > 0 and executed_qty > 0)
+                else (free_base if free_base > 0 else executed_qty * 0.999)
+            )
+            net_qty = spec.floor_qty(raw_avail)
         cur_px = await self._fetch_ticker_price(spec.symbol, fallback=entry_price)
 
         # Anti-Loop Dust Guard
@@ -386,6 +431,7 @@ class BinanceLiveSpotBroker:
                     reason=err2,
                 )
             oco_mode = "SPLIT_2X_OCO"
+            order_mode = "SPLIT_2X_OCO"
         else:
             ok1, lid1, err1 = await self._place_single_oco(
                 spec, net_qty, take_profit_1, stop_loss, cur_px
@@ -405,6 +451,7 @@ class BinanceLiveSpotBroker:
                 )
             lid2 = None
             oco_mode = "SINGLE_OCO_SMALL_NOTIONAL"
+            order_mode = "SINGLE_OCO_MICRO"
 
         self.kb.upsert_live_intent(
             client_order_id=client_order_id,
@@ -420,12 +467,14 @@ class BinanceLiveSpotBroker:
             oco1_list_id=lid1,
             oco2_list_id=lid2,
             status="OCO_ACTIVE",
-            note=oco_mode,
+            note=f"{oco_mode}|{order_mode}",
         )
         return {
             "ok": True,
             "status": "OCO_ACTIVE",
+            "state_machine": "PROTECTED",
             "oco_mode": oco_mode,
+            "order_mode": order_mode,
             "client_order_id": client_order_id,
             "net_qty": float(net_qty),
             "entry_price": entry_price,
@@ -468,7 +517,21 @@ class BinanceLiveSpotBroker:
                     "error": f"QUOTE_BELOW_MIN_NOTIONAL ({capped_quote:.2f} < {spec.min_notional})",
                 }
 
+            # Pre-Entry Survival Check (dynamic exchange filters + 0.10% fee dust + SL survival)
+            ref_px = 0.0
+            if self.mode == "BINANCE_TESTNET":
+                bt = await self.fetch_testnet_book_ticker(symbol)
+                ref_px = float(bt.get("ask") or bt.get("bid") or 0.0)
+            if ref_px <= 0:
+                ref_px = await self._fetch_ticker_price(spec.symbol, fallback=stop_loss * 1.02)
+            surv_ok, surv_msg = check_pre_entry_sl_survival(
+                spec, capped_quote, ref_px, stop_loss
+            )
+            if not surv_ok:
+                return {"ok": False, "error": surv_msg}
+
             cid = make_client_order_id(dossier_id)
+            # Write-ahead state 1: INTENT_CREATED -> ENTRY_SUBMITTED
             self.kb.upsert_live_intent(
                 client_order_id=cid,
                 dossier_id=dossier_id,
@@ -478,8 +541,8 @@ class BinanceLiveSpotBroker:
                 stop_loss=stop_loss,
                 take_profit_1=take_profit_1,
                 take_profit_2=take_profit_2,
-                status="INTENT_PENDING",
-                note="Pre-flight MARKET BUY intent logged",
+                status="ENTRY_SUBMITTED",
+                note="Write-ahead INTENT_CREATED -> ENTRY_SUBMITTED",
             )
 
             try:
@@ -519,9 +582,26 @@ class BinanceLiveSpotBroker:
             bdata = r_buy.json() or {}
             exec_qty = float(bdata.get("executedQty") or 0.0)
             cum_quote = float(bdata.get("cummulativeQuoteQty") or capped_quote)
+            fills = bdata.get("fills") if isinstance(bdata.get("fills"), list) else None
             avg_px = round(cum_quote / exec_qty, 4) if exec_qty > 0 else 0.0
             if avg_px <= 0:
                 avg_px = await self._fetch_ticker_price(spec.symbol, fallback=stop_loss * 1.02)
+
+            # Write-ahead state 2: ENTRY_FILLED
+            self.kb.upsert_live_intent(
+                client_order_id=cid,
+                dossier_id=dossier_id,
+                symbol=symbol,
+                mode=self.mode,
+                quote_order_qty=capped_quote,
+                executed_qty=exec_qty,
+                avg_fill_price=avg_px,
+                stop_loss=stop_loss,
+                take_profit_1=take_profit_1,
+                take_profit_2=take_profit_2,
+                status="ENTRY_FILLED",
+                note="Write-ahead ENTRY_FILLED; attaching protective OCO",
+            )
 
             oco_res = await self._attach_protective_oco_or_failsafe(
                 client_order_id=cid,
@@ -532,6 +612,7 @@ class BinanceLiveSpotBroker:
                 stop_loss=stop_loss,
                 take_profit_1=take_profit_1,
                 take_profit_2=take_profit_2,
+                fills=fills,
             )
             if oco_res.get("ok"):
                 self.kb.open_demo_position(
@@ -551,12 +632,45 @@ class BinanceLiveSpotBroker:
             return oco_res
 
     async def recover_pending_intents(self) -> dict[str, int]:
-        pending = self.kb.list_live_intents(status="INTENT_PENDING")
+        """Startup & 30s Orphan Position Protector across all crash-mid-order states."""
+        orphan_states = (
+            "INTENT_PENDING",
+            "INTENT_CREATED",
+            "ENTRY_SUBMITTED",
+            "ENTRY_FILLED",
+            "PROTECTING",
+        )
+        pending: list[dict[str, Any]] = []
+        for st in orphan_states:
+            pending.extend(self.kb.list_live_intents(status=st))
         recovered = 0
         for it in pending:
             cid = str(it["client_order_id"])
             sym = str(it["symbol"])
+            st = str(it["status"])
             bn_sym = to_binance_symbol(sym)
+
+            if st in ("ENTRY_FILLED", "PROTECTING"):
+                exec_qty = float(it.get("executed_qty") or 0.0)
+                avg_px = float(it.get("avg_fill_price") or float(it["stop_loss"]) * 1.02)
+                res = await self._attach_protective_oco_or_failsafe(
+                    client_order_id=cid,
+                    dossier_id=str(it["dossier_id"]),
+                    symbol=sym,
+                    entry_price=avg_px,
+                    executed_qty=exec_qty,
+                    stop_loss=float(it["stop_loss"]),
+                    take_profit_1=float(it["take_profit_1"]),
+                    take_profit_2=it.get("take_profit_2"),
+                )
+                if res.get("ok"):
+                    recovered += 1
+                else:
+                    self._notify(
+                        f"CRITICAL: Orphan position {sym} ({cid}) failed OCO recovery: {res}"
+                    )
+                continue
+
             r = await self._request(
                 "GET",
                 "/api/v3/order",
@@ -574,7 +688,7 @@ class BinanceLiveSpotBroker:
                         if exec_qty > 0
                         else float(it["stop_loss"]) * 1.02
                     )
-                    await self._attach_protective_oco_or_failsafe(
+                    res = await self._attach_protective_oco_or_failsafe(
                         client_order_id=cid,
                         dossier_id=str(it["dossier_id"]),
                         symbol=sym,
@@ -584,7 +698,12 @@ class BinanceLiveSpotBroker:
                         take_profit_1=float(it["take_profit_1"]),
                         take_profit_2=it.get("take_profit_2"),
                     )
-                    recovered += 1
+                    if res.get("ok"):
+                        recovered += 1
+                    else:
+                        self._notify(
+                            f"CRITICAL: Orphan position {sym} ({cid}) failed OCO recovery: {res}"
+                        )
             elif r.status_code in (400, 404):
                 self.kb.upsert_live_intent(
                     client_order_id=cid,
@@ -601,9 +720,16 @@ class BinanceLiveSpotBroker:
         return {"recovered": recovered, "checked": len(pending)}
 
     async def reconcile_positions(self) -> dict[str, int]:
+        # 30s Orphan Position Protector runs before reconciling OCO_ACTIVE positions
+        orphan_res = await self.recover_pending_intents()
         active = self.kb.list_live_intents(status="OCO_ACTIVE")
         if not active:
-            return {"checked": 0, "be_shifted": 0, "closed_external": 0}
+            return {
+                "checked": 0,
+                "be_shifted": 0,
+                "closed_external": 0,
+                "orphans_recovered": orphan_res["recovered"],
+            }
 
         balances = await self.fetch_account_balances()
         r_open = await self._request("GET", "/api/v3/openOrders", signed=True, retries=1)
@@ -699,7 +825,12 @@ class BinanceLiveSpotBroker:
                         )
                         be_shifted += 1
 
-        return {"checked": len(active), "be_shifted": be_shifted, "closed_external": closed_ext}
+        return {
+            "checked": len(active),
+            "be_shifted": be_shifted,
+            "closed_external": closed_ext,
+            "orphans_recovered": orphan_res["recovered"],
+        }
 
     async def cancel_all_open_orders(self, symbols: list[str] | None = None) -> dict[str, Any]:
         targets = list(symbols or [])
