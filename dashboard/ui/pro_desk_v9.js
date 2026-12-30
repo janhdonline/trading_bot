@@ -181,6 +181,7 @@
           .join('');
       }
     }
+    renderSimpleHero(brief);
   }
 
   function renderReadiness(rd) {
@@ -392,7 +393,328 @@
     }
   }
 
+  function humanizeSession(code) {
+    const map = {
+      LONDON_NY_OVERLAP: 'London–NY Peak Session (Best Volume)',
+      LONDON_OPEN: 'London Session (High Volume)',
+      LONDON_KILLZONE: 'London Session (High Volume)',
+      NY_AM_KILLZONE: 'New York Open (High Volume)',
+      NY_PM: 'New York Afternoon (Slower Move)',
+      ASIA_RANGE: 'Asia Session (Low Volume)',
+      WEEKEND_CHOP: 'Weekend Market (Choppy — Be Careful)',
+      INTER_SESSION: 'Quiet Hours (Low Volume)',
+    };
+    return map[String(code || '').toUpperCase()] || 'Active Market Session';
+  }
+
+  function humanizeVeto(code) {
+    const map = {
+      VETO_LOW_RR: 'Blocked: Profit target is too small compared to risk',
+      VETO_TILT_COOLDOWN: 'Blocked: 4-hour safety cooldown after recent losses',
+      VETO_OVERTRADING_CAP: 'Blocked: Daily 3-trade safety limit reached',
+      VETO_MACRO_BLACKOUT: 'Blocked: High-impact USD news window — stay out',
+      VETO_BLACK_SWAN: 'Blocked: Extreme market shock detected — stay safe',
+      VETO_KILL_SWITCH: 'Blocked: Emergency Kill-Switch is active',
+      VETO_FOMO_CHASE: 'Wait: Price already moved too fast — avoid chasing',
+      VETO_WIDE_SPREAD: 'Wait: Exchange spread is too wide right now',
+      VETO_VOLATILITY_SPIKE: 'Wait: Sudden price spike — wait for calm',
+      VETO_HIGH_CORRELATION_CLUSTER: 'Blocked: Too much exposure to similar coins',
+      RISK_OFF: 'Global markets are cautious (Risk-Off)',
+      WEEKEND_CHOP: 'Weekend market is choppy',
+      DD_THROTTLE_S_PLUS_ONLY: 'Drawdown protection active — only top setups allowed',
+    };
+    return map[String(code || '').toUpperCase()] || String(code || '').replace(/_/g, ' ');
+  }
+
+  function humanizeMood(mac) {
+    const v = Number((mac && mac.fear_greed_value) || 50);
+    if (v <= 25) return 'Market Mood: Extreme Fear';
+    if (v <= 45) return 'Market Mood: Cautious';
+    if (v >= 75) return 'Market Mood: Extreme Greed';
+    if (v >= 55) return 'Market Mood: Optimistic';
+    return 'Market Mood: Neutral';
+  }
+
+  function fmtPrice(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    return '$' + n.toLocaleString(undefined, { minimumFractionDigits: n >= 100 ? 2 : 4, maximumFractionDigits: n >= 100 ? 2 : 4 });
+  }
+
+  function buildSimpleReason(brief, modeState) {
+    const hard = Array.isArray(brief.hard_vetoes) ? brief.hard_vetoes : [];
+    const soft = Array.isArray(brief.soft_downgrades) ? brief.soft_downgrades : [];
+    const mac = brief.macro_summary || {};
+    if (mac.in_blackout && mac.active_event) {
+      return 'High-impact USD news (' + mac.active_event + ') is near — stay out to avoid sudden whipsaws.';
+    }
+    if (hard.length) {
+      return humanizeVeto(hard[0]) + '. Protect capital and wait for the next clean opportunity.';
+    }
+    if (modeState === 'go') {
+      const sideWord = brief.side === 'SHORT' ? 'Sell / Short' : 'Buy / Long';
+      return 'Strong high-probability ' + sideWord + ' setup confirmed across trend, structure, and risk shields.';
+    }
+    if (modeState === 'wait') {
+      const softNote = soft.length ? ' (' + humanizeVeto(soft[0]) + ')' : '';
+      return 'Setup is forming on ' + (brief.top_symbol || 'BTC/USDT') + ', but waiting for a cleaner entry pullback' + softNote + '.';
+    }
+    if (soft.length) {
+      return humanizeVeto(soft[0]) + '. No high-quality setup right now — staying in cash is the safest move.';
+    }
+    return 'No high-probability setup meets our safety rules right now. Staying in cash protects your account.';
+  }
+
+  const SIMPLE_AGENT_NAMES = ['Macro', 'Scanner', 'Risk', 'Desk', 'Co-Pilot'];
+  let activeDotIdx = -1;
+
+  function renderSimpleHero(brief) {
+    const card = document.getElementById('simple-hero-card');
+    if (!card || !brief) return;
+
+    const act = String(brief.action || 'STAND DOWN');
+    const grade = String(brief.setup_grade || 'NO_TRADE');
+    const modeState =
+      act === 'EXECUTE NOW'
+        ? 'go'
+        : act === 'ARM TRIGGER' || grade === 'WATCHLIST'
+          ? 'wait'
+          : 'stop';
+
+    card.className = 'simple-hero-card state-' + modeState;
+
+    const badge = document.getElementById('simple-traffic-badge');
+    const badgeTxt = document.getElementById('simple-traffic-text');
+    if (badge) badge.className = 'traffic-badge ' + modeState;
+    if (badgeTxt) {
+      badgeTxt.textContent =
+        modeState === 'go'
+          ? 'READY TO TRADE'
+          : modeState === 'wait'
+            ? 'WAIT (WATCHLIST)'
+            : 'DO NOT TRADE (STAND DOWN)';
+    }
+
+    const coinPill = document.getElementById('simple-coin-pill');
+    if (coinPill) coinPill.textContent = brief.top_symbol || 'BTC/USDT';
+
+    const ctxEl = document.getElementById('simple-context-line');
+    if (ctxEl) {
+      ctxEl.textContent =
+        humanizeSession(brief.session_label) +
+        ' · ' +
+        humanizeMood(brief.macro_summary) +
+        ' · ' +
+        (brief.timestamp_bst || '');
+    }
+
+    const reasonEl = document.getElementById('simple-reason');
+    if (reasonEl) reasonEl.textContent = buildSimpleReason(brief, modeState);
+
+    const ticket = document.getElementById('simple-ticket');
+    const entry = Number(brief.trigger_price || brief.entry_price || 0);
+    const sl = Number(brief.stop_loss || 0);
+    const tp1 = Number(brief.take_profit_1 || 0);
+    const tp2 = Number(brief.take_profit_2 || 0);
+    const showTicket = (modeState === 'go' || modeState === 'wait') && entry > 0 && sl > 0 && tp1 > 0;
+    if (ticket) {
+      ticket.classList.toggle('hidden', !showTicket);
+      if (showTicket) {
+        const sideLabel =
+          brief.side === 'LONG' ? 'BUY / LONG' : brief.side === 'SHORT' ? 'SELL / SHORT' : 'WATCHING';
+        const riskDist = Math.abs(entry - sl);
+        const rewardDist = Math.abs((tp2 > 0 ? tp2 : tp1) - entry);
+        const rr = riskDist > 0 ? (rewardDist / riskDist).toFixed(1) : '—';
+        const setT = function (id, val) {
+          const el = document.getElementById(id);
+          if (el) el.textContent = val;
+        };
+        setT('st-coin-side', (brief.top_symbol || 'BTC/USDT') + ' · ' + sideLabel);
+        setT('st-entry', fmtPrice(entry));
+        setT('st-sl', fmtPrice(sl));
+        setT('st-tp1', fmtPrice(tp1));
+        setT('st-tp2', fmtPrice(tp2));
+        setT('st-rr', rr !== '—' ? '1 : ' + rr : '—');
+      }
+    }
+
+    const dotsEl = document.getElementById('simple-agent-dots');
+    const detailEl = document.getElementById('simple-agent-detail');
+    if (dotsEl && Array.isArray(brief.agent_heartbeats)) {
+      dotsEl.innerHTML = '';
+      brief.agent_heartbeats.forEach(function (hb, idx) {
+        const st = String(hb.status || 'OK').toUpperCase();
+        const bulbCls = st === 'OK' ? 'ok' : st === 'WARN' ? 'warn' : 'veto';
+        const label = SIMPLE_AGENT_NAMES[idx] || String(hb.name || 'Check').replace(/^\d+\.\s*/, '');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'simple-dot-btn' + (activeDotIdx === idx ? ' active' : '');
+        btn.title = (hb.name || label) + ': ' + (hb.headline || st);
+        btn.innerHTML = '<span class="simple-dot-bulb ' + bulbCls + '"></span><span>' + esc(label) + '</span>';
+        btn.addEventListener('click', function () {
+          if (!detailEl) return;
+          if (activeDotIdx === idx && detailEl.classList.contains('open')) {
+            activeDotIdx = -1;
+            detailEl.classList.remove('open');
+            btn.classList.remove('active');
+            return;
+          }
+          activeDotIdx = idx;
+          dotsEl.querySelectorAll('.simple-dot-btn').forEach(function (b) {
+            b.classList.remove('active');
+          });
+          btn.classList.add('active');
+          detailEl.textContent = (hb.name || label) + ' (' + st + '): ' + (hb.headline || 'Running normally.');
+          detailEl.classList.add('open');
+        });
+        dotsEl.appendChild(btn);
+      });
+    }
+
+    const primaryBtn = document.getElementById('btn-simple-primary');
+    if (primaryBtn) {
+      primaryBtn.className = 'btn-simple-primary ' + modeState;
+      primaryBtn.dataset.modeState = modeState;
+      if (modeState === 'go') {
+        primaryBtn.textContent =
+          brief.execution_mode && brief.execution_mode !== 'PAPER'
+            ? 'Execute Live Spot (PIN)'
+            : 'Log Paper Trade';
+      } else if (modeState === 'wait') {
+        primaryBtn.textContent = 'Arm Setup @ Entry';
+      } else {
+        primaryBtn.textContent = 'Refresh Decision';
+      }
+    }
+  }
+
+  async function handleSimplePrimaryAction() {
+    const btn = document.getElementById('btn-simple-primary');
+    const stEl = document.getElementById('simple-action-status');
+    const modeState = (btn && btn.dataset.modeState) || 'stop';
+    if (!latestBrief || modeState === 'stop') {
+      if (stEl) stEl.textContent = 'Checking latest market setup...';
+      await refreshProDesk(true);
+      if (stEl) stEl.textContent = 'Updated just now.';
+      return;
+    }
+    if (modeState === 'go' && latestBrief.execution_mode && latestBrief.execution_mode !== 'PAPER') {
+      openPinModal();
+      return;
+    }
+    const sym = latestBrief.top_symbol || 'BTC/USDT';
+    const side = latestBrief.side === 'SHORT' ? 'SHORT' : 'LONG';
+    const entry = Number(latestBrief.trigger_price || latestBrief.entry_price || 0);
+    const sl = Number(latestBrief.stop_loss || 0);
+    const tp1 = Number(latestBrief.take_profit_1 || 0);
+    const tp2 = Number(latestBrief.take_profit_2 || 0) || tp1;
+    const riskPct = Number(latestBrief.recommended_risk_pct || 0.005) || 0.005;
+
+    if (modeState === 'wait') {
+      if (stEl) stEl.textContent = 'Arming ' + sym + ' setup...';
+      try {
+        const r = await fetch('/api/orders/arm', {
+          method: 'POST',
+          headers: CSRF_HEADERS,
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            symbol: sym,
+            side: side,
+            trigger_price: entry,
+            stop_loss: sl,
+            take_profit_1: tp1,
+            take_profit_2: tp2,
+            risk_pct: riskPct,
+            note: 'Simple Mode Armed Setup',
+          }),
+        });
+        const d = await r.json();
+        if (stEl) stEl.textContent = r.ok ? 'Setup armed for ' + sym + ' @ ' + fmtPrice(entry) : (d.detail || 'Could not arm setup');
+      } catch (_) {
+        if (stEl) stEl.textContent = 'Network error while arming setup.';
+      }
+      return;
+    }
+
+    if (stEl) stEl.textContent = 'Logging paper trade for ' + sym + '...';
+    try {
+      const r = await fetch('/api/paper/open', {
+        method: 'POST',
+        headers: CSRF_HEADERS,
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          symbol: sym,
+          side: side,
+          entry_price: entry,
+          stop_loss: sl,
+          take_profit_1: tp1,
+          take_profit_2: tp2,
+          risk_pct: riskPct,
+        }),
+      });
+      const d = await r.json();
+      if (stEl) stEl.textContent = r.ok ? 'Paper trade logged for ' + sym + '!' : (d.detail || 'Blocked by safety shield');
+    } catch (_) {
+      if (stEl) stEl.textContent = 'Network error while logging trade.';
+    }
+  }
+
+  const CLEAN_CHART_OVERLAY_IDS = [
+    'tog-ema20',
+    'tog-ema50',
+    'tog-ema200',
+    'tog-bb',
+    'tog-vwap',
+    'tog-vp',
+    'tog-fvg',
+    'tog-sr',
+  ];
+
+  function applyUiMode(mode) {
+    const isSimple = mode !== 'pro';
+    document.body.classList.toggle('simple-mode', isSimple);
+    const btnS = document.getElementById('btn-mode-simple');
+    const btnP = document.getElementById('btn-mode-pro');
+    if (btnS) btnS.classList.toggle('active', isSimple);
+    if (btnP) btnP.classList.toggle('active', !isSimple);
+    try {
+      localStorage.setItem('aql_ui_mode_v9', isSimple ? 'simple' : 'pro');
+    } catch (_) {}
+
+    // Keep chart ultra-clean in Simple Mode (Price + Entry/SL/TP only)
+    CLEAN_CHART_OVERLAY_IDS.forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (isSimple && el.classList.contains('on')) {
+        el.dataset.restoreInPro = '1';
+        el.click();
+      } else if (!isSimple && el.dataset.restoreInPro === '1' && !el.classList.contains('on')) {
+        delete el.dataset.restoreInPro;
+        el.click();
+      }
+    });
+
+    setTimeout(function () {
+      window.dispatchEvent(new Event('resize'));
+    }, 60);
+  }
+
   function initProDeskV9() {
+    try {
+      const savedMode = localStorage.getItem('aql_ui_mode_v9') || 'simple';
+      applyUiMode(savedMode);
+    } catch (_) {
+      applyUiMode('simple');
+    }
+
+    const btnSimple = document.getElementById('btn-mode-simple');
+    const btnPro = document.getElementById('btn-mode-pro');
+    if (btnSimple) btnSimple.addEventListener('click', function () { applyUiMode('simple'); });
+    if (btnPro) btnPro.addEventListener('click', function () { applyUiMode('pro'); });
+
+    const btnPrimary = document.getElementById('btn-simple-primary');
+    if (btnPrimary) btnPrimary.addEventListener('click', handleSimplePrimaryAction);
+
     try {
       const savedFocus = localStorage.getItem('aql_focus_mode_v9') === '1';
       if (savedFocus) applyFocusMode(true);
@@ -429,6 +751,7 @@
     refreshProDesk: refreshProDesk,
     refreshLabMetrics: refreshLabMetrics,
     applyFocusMode: applyFocusMode,
+    applyUiMode: applyUiMode,
   };
 
   if (document.readyState === 'loading') {

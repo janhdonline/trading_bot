@@ -619,9 +619,180 @@
     body.focus-mode .alt-ribbon,
     body.focus-mode .scanner-strip,
     body.focus-mode #exec-banner { display: none !important; }
+
+    /* v9.1 Simple Decision Mode (Default) vs Pro / Advanced Mode */
+    .mode-switch {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mode-switch button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .mode-switch button.active {
+      background: var(--blue);
+      color: #fff;
+    }
+    .simple-hero-card {
+      display: none;
+      background: linear-gradient(145deg, rgba(15, 23, 42, 0.98), rgba(9, 14, 29, 0.96));
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-left: 5px solid var(--red);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }
+    .simple-hero-card.state-go { border-left-color: var(--green); }
+    .simple-hero-card.state-wait { border-left-color: var(--gold); }
+    .simple-hero-card.state-stop { border-left-color: var(--red); }
+    .simple-hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+    }
+    .simple-badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .traffic-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    .traffic-badge.go { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.45); }
+    .traffic-badge.wait { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .traffic-badge.stop { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .traffic-dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+    .simple-context-line { font-size: 12.5px; color: var(--muted); }
+    .simple-reason {
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--text);
+      font-weight: 500;
+      max-width: 780px;
+    }
+    .simple-agents-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .simple-agents-lbl { font-size: 11.5px; color: var(--muted); margin-right: 4px; }
+    .simple-dot-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .simple-dot-btn:hover, .simple-dot-btn.active { border-color: var(--blue); }
+    .simple-dot-bulb { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .simple-dot-bulb.ok { background: var(--green); }
+    .simple-dot-bulb.warn { background: var(--gold); }
+    .simple-dot-bulb.veto, .simple-dot-bulb.error { background: var(--red); }
+    .simple-agent-detail {
+      display: none;
+      font-size: 12.5px;
+      color: var(--text);
+      background: rgba(2, 6, 23, 0.72);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .simple-agent-detail.open { display: block; }
+    .simple-ticket {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      background: rgba(2, 6, 23, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .simple-ticket.hidden { display: none; }
+    .simple-ticket-cell { display: flex; flex-direction: column; gap: 4px; }
+    .simple-ticket-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+    .simple-ticket-val { font-size: 17px; font-weight: 800; color: var(--text); }
+    .simple-ticket-val.pos { color: #4ade80; }
+    .simple-ticket-val.neg { color: #f87171; }
+    .simple-ticket-val.gold { color: #fbbf24; }
+    .simple-hero-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .btn-simple-primary {
+      background: linear-gradient(135deg, #2563eb, #1d4ed8);
+      color: #fff;
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 22px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      min-height: 44px;
+    }
+    .btn-simple-primary.go { background: linear-gradient(135deg, #16a34a, #15803d); }
+    .btn-simple-primary.wait { background: linear-gradient(135deg, #d97706, #b45309); }
+    .btn-simple-primary.stop { background: rgba(30, 41, 59, 0.95); border: 1px solid var(--border); color: var(--text); }
+
+    /* Simple Mode hides heavy institutional clutter without deleting any DOM/logic */
+    body.simple-mode .simple-hero-card { display: flex; }
+    body.simple-mode #pro-desk-card,
+    body.simple-mode #exec-banner,
+    body.simple-mode #scanner-strip,
+    body.simple-mode #alt-ribbon,
+    body.simple-mode #market-stats-strip,
+    body.simple-mode .chart-toolbar-advanced,
+    body.simple-mode #style-group,
+    body.simple-mode #btn-tz-toggle,
+    body.simple-mode #osc-chart-box,
+    body.simple-mode .telemetry-grid,
+    body.simple-mode .panel-armed-orders,
+    body.simple-mode .panel-pro-dossier,
+    body.simple-mode #btn-focus-mode,
+    body.simple-mode #btn-sound-toggle,
+    body.simple-mode #btc-leader-tag,
+    body.simple-mode #cloud-mem-tag,
+    body.simple-mode .heat-box,
+    body.simple-mode #ai-tag,
+    body.simple-mode #ws-tag,
+    body.simple-mode .sse-dot { display: none !important; }
+    body.simple-mode .workspace { grid-template-columns: 1fr !important; }
   </style>
 </head>
-<body>
+<body class="simple-mode">
   <header>
     <div class="hdr-left">
       <div class="brand">
@@ -640,6 +811,10 @@
     </div>
 
     <div class="hdr-right">
+      <div class="mode-switch" id="ui-mode-toggle" role="group" aria-label="Dashboard Complexity Mode">
+        <button id="btn-mode-simple" class="active" type="button">Simple Mode</button>
+        <button id="btn-mode-pro" type="button">Pro / Advanced</button>
+      </div>
       <button class="chip-toggle" id="btn-focus-mode" type="button" title="Toggle Pro Focus Mode (Hide Secondary Noise)">
         <span id="focus-mode-lbl">FOCUS</span>
       </button>
@@ -686,7 +861,61 @@
 
   <main>
     <section id="tab-hub" class="tab active">
-      <!-- v9.0 Autonomous Multi-Agent Pro Desk Brief -->
+      <!-- v9.1 Simple Mode: 1-Glance Traffic-Light Decision Hero Card -->
+      <div id="simple-hero-card" class="simple-hero-card state-stop">
+        <div class="simple-hero-top">
+          <div class="simple-badge-row">
+            <span id="simple-traffic-badge" class="traffic-badge stop">
+              <span class="traffic-dot" aria-hidden="true"></span>
+              <span id="simple-traffic-text">DO NOT TRADE (STAND DOWN)</span>
+            </span>
+            <span id="simple-coin-pill" class="tag mono" style="font-size:13px;padding:6px 12px;">BTC/USDT</span>
+          </div>
+          <div id="simple-context-line" class="simple-context-line">Checking market session &amp; mood...</div>
+        </div>
+
+        <div id="simple-reason" class="simple-reason">Analyzing live market conditions. Wait for a clear setup before entering.</div>
+
+        <div id="simple-ticket" class="simple-ticket hidden">
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Coin &amp; Side</span>
+            <span id="st-coin-side" class="simple-ticket-val mono">BTC/USDT · BUY</span>
+          </div>
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Entry Price</span>
+            <span id="st-entry" class="simple-ticket-val mono">—</span>
+          </div>
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Stop-Loss (Safety)</span>
+            <span id="st-sl" class="simple-ticket-val mono neg">—</span>
+          </div>
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Target 1 (50% Profit)</span>
+            <span id="st-tp1" class="simple-ticket-val mono pos">—</span>
+          </div>
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Target 2 (Full Target)</span>
+            <span id="st-tp2" class="simple-ticket-val mono pos">—</span>
+          </div>
+          <div class="simple-ticket-cell">
+            <span class="simple-ticket-lbl">Risk : Reward</span>
+            <span id="st-rr" class="simple-ticket-val mono gold">—</span>
+          </div>
+        </div>
+
+        <div class="simple-agents-bar">
+          <span class="simple-agents-lbl">5 Checks:</span>
+          <div id="simple-agent-dots" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+        <div id="simple-agent-detail" class="simple-agent-detail" role="status"></div>
+
+        <div class="simple-hero-footer">
+          <button id="btn-simple-primary" class="btn-simple-primary stop" type="button">Refresh Decision</button>
+          <span id="simple-action-status" class="status-msg" style="margin:0;"></span>
+        </div>
+      </div>
+
+      <!-- v9.0 Autonomous Multi-Agent Pro Desk Brief (Pro / Advanced Mode) -->
       <div id="pro-desk-card" class="pro-desk-card">
         <div class="pro-desk-top">
           <div class="pro-desk-title">
@@ -789,7 +1018,7 @@
             </div>
 
             <!-- Row 2: TradingView-Parity Indicators, VP/FVG & Synchronized Oscillator Sub-Pane -->
-            <div class="chart-toolbar-row">
+            <div class="chart-toolbar-row chart-toolbar-advanced">
               <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                 <button class="chip-toggle on" id="tog-ema20" type="button">EMA 20</button>
                 <button class="chip-toggle on" id="tog-ema50" type="button">EMA 50</button>
@@ -866,7 +1095,7 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel panel-armed-orders">
             <div class="panel-hdr">
               <span class="panel-title">
                 <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--cyan);"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
@@ -881,7 +1110,7 @@
             <div class="panel-hdr">
               <span class="panel-title">
                 <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-                <span>Active Demo Positions &amp; Live PnL (6 bps Fee Realism)</span>
+                <span>Active Paper Trades &amp; Live PnL</span>
               </span>
               <span id="pos-count" class="tag">0 Open</span>
             </div>
@@ -890,7 +1119,7 @@
         </div>
 
         <!-- Right Column: v8.0 S+ ULTRA Precision Dossier -->
-        <div class="panel">
+        <div class="panel panel-pro-dossier">
           <div class="panel-hdr">
             <span class="panel-title">
               <svg class="ico" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--gold);"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
