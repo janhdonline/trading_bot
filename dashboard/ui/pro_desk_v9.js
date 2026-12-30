@@ -637,8 +637,196 @@
         setTxt('simple-bal-free', '$' + fmtNum(acc.available_cash_usd != null ? acc.available_cash_usd : st.equity_usd, 2));
         const net = Number(acc.net_pnl_usd || 0);
         setTxt('simple-bal-net', (net >= 0 ? '+$' : '-$') + fmtNum(Math.abs(net), 2));
+        latestAccountSummary = acc;
+        renderSimpleOpenPositions(st.open_positions || []);
       }
     } catch (_) {}
+  }
+
+  let latestAccountSummary = { current_equity_usd: 10000, available_cash_usd: 10000 };
+
+  function renderSimpleOpenPositions(openPositions) {
+    const box = document.getElementById('simple-positions-cards');
+    if (!box) return;
+    if (!Array.isArray(openPositions) || !openPositions.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = '';
+    openPositions.forEach(function (p) {
+      const entry = Number(p.entry_price || 0);
+      const sl = Number(p.stop_loss || 0);
+      const tp = Number(p.take_profit_2 || p.take_profit_1 || 0);
+      const cur = Number(p.mark_price || entry);
+      const notional = Number(p.notional_usd || 0);
+      const grossUpnl = Number(p.unrealized_pnl_usd || 0);
+      const estFees = notional * 0.002;
+      const netUpnl = grossUpnl - estFees;
+      const span = Math.abs(tp - sl);
+      const pct = span > 0 ? Math.max(0, Math.min(100, ((cur - sl) / (tp - sl)) * 100)) : 50;
+
+      const card = document.createElement('div');
+      card.className = 'pos-prog-card';
+      card.innerHTML =
+        '<div class="pos-prog-top">' +
+        '<div><strong>' + esc(p.symbol) + '</strong> <span class="tag ' + (p.side === 'SHORT' ? 'red' : 'green') + '">' + esc(p.side || 'LONG') + '</span> <span class="mono" style="color:var(--muted);">$' + fmtNum(notional, 2) + '</span></div>' +
+        '<div style="display:flex;align-items:center;gap:8px;">' +
+        '<strong class="mono ' + (netUpnl >= 0 ? 'pos' : 'neg') + '">Net: ' + (netUpnl >= 0 ? '+$' : '-$') + fmtNum(Math.abs(netUpnl), 2) + '</strong>' +
+        '<button class="preset-btn btn-close-pos-now" type="button">Close Now</button>' +
+        '</div></div>' +
+        '<div class="pos-track-wrap">' +
+        '<span class="mono">SL ' + fmtPrice(sl) + '</span>' +
+        '<div class="pos-track"><div class="pos-track-dot" style="left:' + pct.toFixed(1) + '%;"></div></div>' +
+        '<span class="mono">TP ' + fmtPrice(tp) + '</span>' +
+        '</div>';
+
+      const closeBtn = card.querySelector('.btn-close-pos-now');
+      if (closeBtn) {
+        let armedClose = false;
+        closeBtn.addEventListener('click', async function () {
+          if (!armedClose) {
+            armedClose = true;
+            closeBtn.textContent = 'Confirm Close?';
+            closeBtn.style.borderColor = '#ef4444';
+            return;
+          }
+          closeBtn.disabled = true;
+          closeBtn.textContent = 'Closing...';
+          try {
+            const r = await fetch('/api/positions/' + encodeURIComponent(p.id) + '/close', {
+              method: 'POST',
+              headers: CSRF_HEADERS,
+              credentials: 'same-origin',
+            });
+            if (r.ok) {
+              await refreshFreshnessAndBalance();
+            } else {
+              closeBtn.disabled = false;
+              closeBtn.textContent = 'Failed — Retry';
+            }
+          } catch (_) {
+            closeBtn.disabled = false;
+            closeBtn.textContent = 'Failed — Retry';
+          }
+        });
+      }
+      box.appendChild(card);
+    });
+  }
+
+  function openPreTradePreview() {
+    const modal = document.getElementById('pretrade-preview-modal');
+    if (!modal) return;
+    const b = latestBrief || {};
+    const sym = b.top_symbol || 'BTC/USDT';
+    const entry = Number(b.trigger_price || b.entry_price || 50000);
+    const sl = Number(b.stop_loss || entry * 0.98);
+    const tp = Number(b.take_profit_2 || b.take_profit_1 || entry * 1.04);
+    const eq = Number(latestAccountSummary.current_equity_usd || 50);
+    const freeCash = Number(latestAccountSummary.available_cash_usd != null ? latestAccountSummary.available_cash_usd : eq);
+    const riskPct = Number(b.recommended_risk_pct || 0.01) || 0.01;
+    const slDist = Math.abs(entry - sl) / Math.max(entry, 1e-9);
+    const buyAmt = Math.min(freeCash, slDist > 0 ? (eq * riskPct) / slDist : eq * 0.5);
+    const remCash = Math.max(0, freeCash - buyAmt);
+    const maxLoss = buyAmt * slDist;
+    const maxLossPct = eq > 0 ? (maxLoss / eq) * 100 : 0;
+    const tpDist = Math.abs(tp - entry) / Math.max(entry, 1e-9);
+    const netProfit = buyAmt * Math.max(0, tpDist - 0.002);
+    const isMicroSingle = (buyAmt / 2) * (1 - slDist) < 10.5;
+
+    const setT = function (id, txt) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    setT('pretrade-subtitle', sym + ' · Entry ' + fmtPrice(entry) + ' · SL ' + fmtPrice(sl) + ' · TP ' + fmtPrice(tp));
+    setT('pv-buy-amt', '$' + fmtNum(buyAmt, 2) + ' of ' + sym.split('/')[0]);
+    setT('pv-free-after', '$' + fmtNum(remCash, 2));
+    setT('pv-max-loss', '-$' + fmtNum(maxLoss, 2) + ' (-' + fmtNum(maxLossPct, 1) + '%)');
+    setT('pv-net-profit', '+$' + fmtNum(netProfit, 2));
+    const badge = document.getElementById('pretrade-order-mode-badge');
+    if (badge) {
+      badge.textContent = isMicroSingle ? 'Micro-Order: Single TP/SL' : 'Split 2× OCO';
+      badge.className = 'tag ' + (isMicroSingle ? 'cyan' : 'green');
+    }
+    const isLive = b.execution_mode && b.execution_mode !== 'PAPER';
+    const pinWrap = document.getElementById('pv-pin-wrap');
+    if (pinWrap) pinWrap.style.display = isLive ? 'block' : 'none';
+    setT('pv-status', '');
+    modal.classList.add('open');
+  }
+
+  function closePreTradePreview() {
+    const modal = document.getElementById('pretrade-preview-modal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  async function confirmPreTradePreview() {
+    const stEl = document.getElementById('pv-status');
+    const b = latestBrief || {};
+    const isLive = b.execution_mode && b.execution_mode !== 'PAPER';
+    if (isLive) {
+      const pin = (document.getElementById('pv-live-pin') || {}).value || '';
+      if (!pin.trim()) {
+        if (stEl) stEl.textContent = 'Enter your 6-digit Live Trade PIN.';
+        return;
+      }
+      const lp = document.getElementById('live-exec-pin');
+      if (lp) lp.value = pin;
+      closePreTradePreview();
+      await submitLiveSpotOrder();
+      return;
+    }
+    closePreTradePreview();
+    await handleSimplePrimaryAction();
+    await refreshFreshnessAndBalance();
+  }
+
+  function openEstopModal() {
+    const m = document.getElementById('estop-confirm-modal');
+    const st = document.getElementById('estop-status');
+    const btn = document.getElementById('btn-estop-confirm');
+    if (st) st.textContent = '';
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Confirm Emergency Stop';
+    }
+    if (m) m.classList.add('open');
+  }
+
+  async function confirmEmergencyStop() {
+    const st = document.getElementById('estop-status');
+    const btn = document.getElementById('btn-estop-confirm');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Stopping...';
+    }
+    if (st) st.textContent = 'Stopping...';
+    try {
+      const r = await fetch('/api/kill-switch', {
+        method: 'POST',
+        headers: CSRF_HEADERS,
+        credentials: 'same-origin',
+        body: JSON.stringify({ action: 'SOFT' }),
+      });
+      if (r.ok) {
+        if (st) st.textContent = 'STOPPED (Confirmed) — All new trades blocked.';
+        if (btn) btn.textContent = 'STOPPED (Confirmed)';
+        await refreshFreshnessAndBalance();
+      } else {
+        const d = await r.json().catch(function () { return {}; });
+        if (st) st.textContent = 'Failed — Retry (' + (d.detail || r.status) + ')';
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Failed — Retry';
+        }
+      }
+    } catch (_) {
+      if (st) st.textContent = 'Failed — Retry (Network error)';
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Failed — Retry';
+      }
+    }
   }
 
   async function resetPaperCapital(capUsd) {
@@ -854,6 +1042,25 @@
         }, 60);
       });
     }
+
+    const btnPreview = document.getElementById('btn-simple-preview');
+    if (btnPreview) btnPreview.addEventListener('click', openPreTradePreview);
+    const btnPvCancel = document.getElementById('btn-pv-cancel');
+    if (btnPvCancel) btnPvCancel.addEventListener('click', closePreTradePreview);
+    const btnPvConfirm = document.getElementById('btn-pv-confirm');
+    if (btnPvConfirm) btnPvConfirm.addEventListener('click', confirmPreTradePreview);
+
+    const btnEstop = document.getElementById('btn-simple-estop');
+    if (btnEstop) btnEstop.addEventListener('click', openEstopModal);
+    const btnEstopCancel = document.getElementById('btn-estop-cancel');
+    if (btnEstopCancel) {
+      btnEstopCancel.addEventListener('click', function () {
+        const m = document.getElementById('estop-confirm-modal');
+        if (m) m.classList.remove('open');
+      });
+    }
+    const btnEstopConfirm = document.getElementById('btn-estop-confirm');
+    if (btnEstopConfirm) btnEstopConfirm.addEventListener('click', confirmEmergencyStop);
 
     refreshProDesk(false);
     refreshLabMetrics();

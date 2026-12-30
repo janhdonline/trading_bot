@@ -867,6 +867,108 @@
       .brand h1 { font-size: 16px; }
       .mobile-nav button { min-height: 46px; font-size: 11px; }
     }
+
+    /* v9.2 Phase 4: Chart Green/Red Zones, Progress Bar, Preview Modal & Emergency Stop */
+    #chart-box { position: relative; }
+    .chart-zone-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      overflow: hidden;
+    }
+    .zone-band {
+      position: absolute;
+      left: 0;
+      right: 58px;
+      display: none;
+      pointer-events: none;
+    }
+    .zone-band.profit {
+      background: rgba(34, 197, 94, 0.14);
+      border-top: 1px dashed rgba(34, 197, 94, 0.65);
+      border-bottom: 1px solid rgba(59, 130, 246, 0.45);
+    }
+    .zone-band.risk {
+      background: rgba(239, 68, 68, 0.14);
+      border-bottom: 1px dashed rgba(239, 68, 68, 0.65);
+    }
+    .btn-estop-hdr {
+      background: rgba(220, 38, 38, 0.22);
+      border: 1px solid rgba(239, 68, 68, 0.65);
+      color: #fca5a5;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      min-height: 32px;
+    }
+    .btn-estop-hdr:hover { background: rgba(220, 38, 38, 0.38); color: #fff; }
+    .simple-pos-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .pos-prog-card {
+      background: rgba(2, 6, 23, 0.58);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pos-prog-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .pos-track-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .pos-track {
+      position: relative;
+      flex: 1;
+      height: 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.5), rgba(59, 130, 246, 0.45) 35%, rgba(34, 197, 94, 0.55));
+    }
+    .pos-track-dot {
+      position: absolute;
+      top: 50%;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #2563eb;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(59, 130, 246, 0.75);
+    }
+    .preview-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .preview-cell {
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .preview-cell .lbl { font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+    .preview-cell .val { font-size: 14px; font-weight: 700; }
   </style>
 </head>
 <body class="simple-mode">
@@ -892,6 +994,7 @@
         <button id="btn-mode-simple" class="active" type="button">Simple Mode</button>
         <button id="btn-mode-pro" type="button">Pro / Advanced</button>
       </div>
+      <button class="btn-estop-hdr" id="btn-simple-estop" type="button" title="Immediately pause all new trades and cancel open live orders">Emergency Stop</button>
       <button class="chip-toggle" id="btn-focus-mode" type="button" title="Toggle Pro Focus Mode (Hide Secondary Noise)">
         <span id="focus-mode-lbl">FOCUS</span>
       </button>
@@ -1161,7 +1264,12 @@
                 <span id="hud-chg">0.00%</span>
                 <span>Vol: <strong id="hud-v">—</strong></span>
               </div>
-              <div id="chart-box"></div>
+              <div id="chart-box">
+                <div id="chart-zone-overlay" class="chart-zone-overlay" aria-hidden="true">
+                  <div id="zone-profit" class="zone-band profit"></div>
+                  <div id="zone-risk" class="zone-band risk"></div>
+                </div>
+              </div>
               <div id="osc-chart-box"></div>
             </div>
 
@@ -1223,6 +1331,7 @@
               </span>
               <span id="pos-count" class="tag">0 Open</span>
             </div>
+            <div id="simple-positions-cards" class="simple-pos-list"></div>
             <div class="table-wrap" id="positions-wrap"></div>
           </div>
         </div>
@@ -2096,6 +2205,50 @@
           priceLines.push({ s: targetSeries, pl: targetSeries.createPriceLine({ price: dossier.take_profit_2, color: '#10b981', lineWidth: 1, lineStyle: 2, title: pfx + 'TP2' }) });
         }
       }
+      // v9.2 Phase 4: Sync transparent Green Profit Zone & Red Risk Zone to price coordinates
+      (function syncZonesNow() {
+        const zProf = document.getElementById('zone-profit');
+        const zRisk = document.getElementById('zone-risk');
+        if (!zProf || !zRisk || !targetSeries || typeof targetSeries.priceToCoordinate !== 'function') return;
+        const activeSymNow = lastState?.symbol || '';
+        const src = (dossier && dossier.symbol === activeSymNow && dossier.entry_price > 0) ? dossier : null;
+        window.__apexZoneState = src ? {
+          symbol: activeSymNow,
+          entry: Number(src.trigger_price || src.entry_price || 0),
+          sl: Number(src.stop_loss || 0),
+          tp: Number(src.take_profit_2 || src.take_profit_1 || 0),
+          series: targetSeries,
+        } : null;
+        const drawZones = () => {
+          const zs = window.__apexZoneState;
+          if (!zs || zs.symbol !== (lastState?.symbol || '') || !zs.entry || !zs.sl || !zs.tp) {
+            zProf.style.display = 'none';
+            zRisk.style.display = 'none';
+            return;
+          }
+          const yE = zs.series.priceToCoordinate(zs.entry);
+          const yS = zs.series.priceToCoordinate(zs.sl);
+          const yT = zs.series.priceToCoordinate(zs.tp);
+          if (yE == null || yS == null || yT == null) {
+            zProf.style.display = 'none';
+            zRisk.style.display = 'none';
+            return;
+          }
+          zProf.style.top = Math.min(yE, yT) + 'px';
+          zProf.style.height = Math.max(2, Math.abs(yE - yT)) + 'px';
+          zProf.style.display = 'block';
+          zRisk.style.top = Math.min(yE, yS) + 'px';
+          zRisk.style.height = Math.max(2, Math.abs(yS - yE)) + 'px';
+          zRisk.style.display = 'block';
+        };
+        window.ApexChartZones = { sync: drawZones, clear: () => { window.__apexZoneState = null; drawZones(); } };
+        drawZones();
+        if (!window.__apexZoneSubscribed && chart && chart.timeScale) {
+          window.__apexZoneSubscribed = true;
+          chart.timeScale().subscribeVisibleLogicalRangeChange(drawZones);
+          window.addEventListener('resize', drawZones);
+        }
+      })();
       // Live Open Demo Positions on Active Symbol (v8.0)
       const activeSym = lastState?.symbol || '';
       const symOpenPos = (lastState?.open_positions || []).filter(p => p.symbol === activeSym);
@@ -3439,6 +3592,49 @@
       <div class="btn-row" style="justify-content:flex-end;">
         <button class="btn ghost" id="btn-live-cancel" type="button">Cancel</button>
         <button class="btn" id="btn-live-confirm" type="button">Execute Spot Long</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v9.2 Phase 4: Pre-Trade Dollar Preview Modal -->
+  <div id="pretrade-preview-modal" class="live-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pretrade-modal-title">
+    <div class="live-modal-box">
+      <div class="panel-hdr" style="margin-bottom:0;">
+        <span id="pretrade-modal-title" class="panel-title">Trade Preview (Dollars &amp; Fees)</span>
+        <span id="pretrade-order-mode-badge" class="tag cyan">Micro-Order: Single TP/SL</span>
+      </div>
+      <div id="pretrade-subtitle" style="font-size:12px;color:var(--muted);">Review your exact dollar risk and fees before confirming.</div>
+      <div class="preview-grid">
+        <div class="preview-cell"><span class="lbl">Buy Amount</span><span id="pv-buy-amt" class="val mono">$25.00</span></div>
+        <div class="preview-cell"><span class="lbl">Remaining Free Cash</span><span id="pv-free-after" class="val mono">$25.00</span></div>
+        <div class="preview-cell"><span class="lbl">Max Loss at Stop-Loss</span><span id="pv-max-loss" class="val mono neg">-$0.50 (-1.0%)</span></div>
+        <div class="preview-cell"><span class="lbl">Expected Net Profit at TP</span><span id="pv-net-profit" class="val mono pos">+$1.20</span></div>
+      </div>
+      <div style="font-size:11px;color:var(--muted);">Includes ~0.20% round-trip Binance Spot fee + slippage realism.</div>
+      <div id="pv-pin-wrap" style="display:none;">
+        <label for="pv-live-pin">6-Digit Live Trade PIN</label>
+        <input id="pv-live-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter LIVE_TRADE_PIN" />
+      </div>
+      <div id="pv-status" class="status-msg" role="status"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="btn ghost" id="btn-pv-cancel" type="button">Cancel</button>
+        <button class="btn" id="btn-pv-confirm" type="button">Confirm Trade</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v9.2 Phase 4: Reliable Emergency Stop Confirm Modal -->
+  <div id="estop-confirm-modal" class="live-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="estop-modal-title">
+    <div class="live-modal-box" style="border-color:rgba(239,68,68,0.65);">
+      <div class="panel-hdr" style="margin-bottom:0;">
+        <span id="estop-modal-title" class="panel-title" style="color:#fca5a5;">Confirm Emergency Stop</span>
+        <span class="tag red">SAFETY LOCK</span>
+      </div>
+      <div style="font-size:12.5px;color:var(--text);line-height:1.5;">This will immediately block all new trades and cancel any open live Binance orders.</div>
+      <div id="estop-status" class="status-msg" role="status"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="btn ghost" id="btn-estop-cancel" type="button">Cancel</button>
+        <button class="btn" id="btn-estop-confirm" type="button" style="background:#dc2626;">Confirm Emergency Stop</button>
       </div>
     </div>
   </div>
