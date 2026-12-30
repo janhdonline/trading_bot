@@ -10,6 +10,7 @@ import secrets
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -50,7 +51,7 @@ from intelligence.ai_council import AICouncil
 from intelligence.confluence_gate import ConfluenceGate, get_pair_edge_tier
 from intelligence.discipline_guard import DisciplineGuard
 from intelligence.fact_builder import FactBuilder
-from intelligence.knowledge_base import KnowledgeBase
+from intelligence.knowledge_base import KnowledgeBase, db_session
 from intelligence.paper_broker import (
     PaperBroker,
     apply_entry_friction,
@@ -351,6 +352,84 @@ def create_app(
         "last_desk_mono": boot_mono,
     }
 
+    def _record_veto_reasons(b: ProDecisionBrief) -> None:
+        raw_text = " ".join(
+            [
+                str(getattr(b, "action", "") or ""),
+                str(getattr(b, "veto_reason", "") or ""),
+                str(getattr(b, "stand_down_reason", "") or ""),
+                " ".join(str(x) for x in (b.four_line_brief or [])),
+            ]
+        ).upper()
+        mac = b.macro_summary or {}
+        sess = b.session_summary or {}
+        reasons: list[str] = []
+        if str(mac.get("macro_stance") or "").upper() == "RISK_OFF" or any(
+            k in raw_text for k in ("RISK_OFF", "MACRO", "FOMC", "CPI", "NFP")
+        ):
+            reasons.append("Macro Risk-Off")
+        if any(k in raw_text for k in ("LOW_RR", "R:R", "RISK/REWARD")):
+            reasons.append("Low R:R")
+        if any(k in raw_text for k in ("SPREAD", "FEE_DRAG", "FEE DRAG")):
+            reasons.append("High Spread/Fee")
+        if str(sess.get("session_name") or "").upper() == "ASIA_RANGE" or any(
+            k in raw_text for k in ("ASIA_RANGE", "CHOP", "LOW_VOLUME")
+        ):
+            reasons.append("Session Chop")
+        if sync_worker.get_btc_macro_bias() == "BEARISH" or "BTC_BEAR" in raw_text:
+            reasons.append("BTC Bear Cash Mode")
+        if not reasons:
+            return
+        try:
+            stored = json.loads(kb.get_system_state("veto_counts_7d") or "{}")
+            if not isinstance(stored, dict):
+                stored = {}
+        except Exception:
+            stored = {}
+        today_key = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+        stored = {k: v for k, v in stored.items() if k >= cutoff and isinstance(v, dict)}
+        day_map = dict(stored.get(today_key) or {})
+        for r in reasons:
+            day_map[r] = int(day_map.get(r, 0)) + 1
+        stored[today_key] = day_map
+        kb.set_system_state("veto_counts_7d", json.dumps(stored))
+
+    def _get_veto_breakdown_7d() -> dict[str, int]:
+        totals: dict[str, int] = {
+            "Macro Risk-Off": 0,
+            "Low R:R": 0,
+            "High Spread/Fee": 0,
+            "Session Chop": 0,
+            "BTC Bear Cash Mode": 0,
+        }
+        try:
+            stored = json.loads(kb.get_system_state("veto_counts_7d") or "{}")
+            if not isinstance(stored, dict):
+                return totals
+        except Exception:
+            return totals
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+        for day_key, day_map in stored.items():
+            if day_key < cutoff or not isinstance(day_map, dict):
+                continue
+            for label, cnt in day_map.items():
+                totals[label] = totals.get(label, 0) + int(cnt or 0)
+        return totals
+
+    def _evaluate_live_lock() -> tuple[bool, list[str]]:
+        reasons: list[str] = []
+        if os.environ.get("K_SERVICE") or os.environ.get("K_REVISION"):
+            reasons.append("CLOUD_RUN_SANDBOX")
+        pwd_val = os.environ.get("DASHBOARD_PASSWORD") or ""
+        if len(pwd_val) < 12 or pwd_val == "apex-demo-2026":
+            reasons.append("WEAK_OR_DEFAULT_PASSWORD")
+        if os.environ.get("ALLOW_LIVE_EXECUTION", "").strip() != "1":
+            reasons.append("ALLOW_LIVE_EXECUTION_NOT_ENABLED")
+        if not pin_guard._resolve_expected():
+            reasons.append("PIN_NOT_CONFIGURED")
+        return (len(reasons) > 0, reasons)
+
     async def _ensure_pro_brief(force: bool = False) -> ProDecisionBrief:
         if force or copilot_bot.latest_brief is None:
             b = await copilot_bot.run_desk_cycle(
@@ -358,6 +437,7 @@ def create_app(
                 equity_usd=float(state["equity_usd"]),
             )
             watchdog_state["last_desk_mono"] = time.monotonic()
+            _record_veto_reasons(b)
             return b
         return copilot_bot.latest_brief
 
@@ -2190,11 +2270,208 @@ def create_app(
     async def get_readiness(_user: str = Depends(require_auth)) -> dict[str, Any]:
         return copilot_bot.compute_readiness_meter()
 
+    def _build_study_diagnostics() -> dict[str, Any]:
+        with db_session(kb.db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT status, realized_pnl_usd, fees_paid_usd, opened_at, closed_at
+                FROM demo_positions
+                WHERE status NOT IN ('OPEN', 'ARCHIVED')
+                ORDER BY COALESCE(closed_at, opened_at) ASC
+                """
+            ).fetchall()
+
+        closed_trades = len(rows)
+        wins = 0
+        gross_win = 0.0
+        gross_loss = 0.0
+        net_pnl = 0.0
+        loss_reasons: dict[str, int] = {}
+        start_eq = max(1.0, float(paper_broker.starting_equity_usd))
+        eq = start_eq
+        peak = start_eq
+        max_dd_pct = 0.0
+
+        for r in rows:
+            pnl = float(r["realized_pnl_usd"] or 0.0)
+            net_pnl += pnl
+            if pnl > 0:
+                wins += 1
+                gross_win += pnl
+            elif pnl < 0:
+                gross_loss += abs(pnl)
+                st_lbl = str(r["status"] or "CLOSED_LOSS")
+                loss_reasons[st_lbl] = loss_reasons.get(st_lbl, 0) + 1
+            eq += pnl
+            if eq > peak:
+                peak = eq
+            dd = ((peak - eq) / peak) * 100.0 if peak > 0 else 0.0
+            if dd > max_dd_pct:
+                max_dd_pct = dd
+
+        win_rate = round((wins / closed_trades) * 100.0, 2) if closed_trades > 0 else 0.0
+        expectancy_usd = round(net_pnl / closed_trades, 4) if closed_trades > 0 else 0.0
+        if gross_loss > 0:
+            profit_factor = round(gross_win / gross_loss, 2)
+        else:
+            profit_factor = round(gross_win, 2) if gross_win > 0 else 0.0
+
+        started_raw = kb.get_system_state("paper_study_started_at")
+        if not started_raw and rows:
+            started_raw = str(rows[0]["opened_at"] or "")
+        study_days = 0
+        if started_raw:
+            try:
+                dt0 = datetime.fromisoformat(started_raw.replace("Z", "+00:00"))
+                if dt0.tzinfo is None:
+                    dt0 = dt0.replace(tzinfo=timezone.utc)
+                study_days = max(0, int((datetime.now(timezone.utc) - dt0).days))
+            except Exception:
+                study_days = 0
+
+        live_locked, lock_reasons = _evaluate_live_lock()
+        intents = kb.list_live_intents(limit=50)
+        reconciled_cnt = sum(
+            1
+            for it in intents
+            if str(it.get("status") or "").upper() in ("OCO_ACTIVE", "CLOSED", "FILLED")
+        )
+        tg_ok = bool(
+            integrations.settings.telegram_bot_token and integrations.settings.telegram_chat_id
+        )
+        step1_ok = (
+            closed_trades >= 25
+            and study_days >= 14
+            and net_pnl > 0.0
+            and max_dd_pct < 10.0
+        )
+        step2_ok = tg_ok
+        step3_ok = reconciled_cnt >= 2
+        step4_ok = not live_locked
+        step5_ok = step1_ok and step2_ok and step3_ok and step4_ok and exec_mode == "LIVE_SPOT"
+
+        checklist = [
+            {
+                "step": 1,
+                "label": "$50 Paper Study Passed (>=25 trades, 14+ days, Net PnL > $0, <10% DD)",
+                "passed": step1_ok,
+                "detail": (
+                    f"{closed_trades}/25 trades · {study_days}/14 days · "
+                    f"Net ${net_pnl:.2f} · DD {max_dd_pct:.2f}%"
+                ),
+            },
+            {
+                "step": 2,
+                "label": "Telegram /brief, /kill & Watchdog Verified",
+                "passed": step2_ok,
+                "detail": "Connected" if tg_ok else "Configure Telegram token & chat_id",
+            },
+            {
+                "step": 3,
+                "label": "Binance Spot Testnet Plumbing Passed (>=2 reconciled orders)",
+                "passed": step3_ok,
+                "detail": f"{reconciled_cnt}/2 reconciled Testnet orders",
+            },
+            {
+                "step": 4,
+                "label": "Hardened Host Check (Not Cloud Run, >=12-char Password, PIN, Env Flag)",
+                "passed": step4_ok,
+                "detail": "Hardened" if step4_ok else ", ".join(lock_reasons),
+            },
+            {
+                "step": 5,
+                "label": "Live Spot Unlocked (Default Max $50 Per-Trade Cap)",
+                "passed": step5_ok,
+                "detail": "LIVE_SPOT Active" if step5_ok else f"Locked ({exec_mode})",
+            },
+        ]
+
+        return {
+            "starting_capital_usd": round(start_eq, 2),
+            "closed_trades": closed_trades,
+            "min_closed_trades": 25,
+            "study_days": study_days,
+            "min_study_days": 14,
+            "win_rate_pct": win_rate,
+            "expectancy_usd": expectancy_usd,
+            "profit_factor": profit_factor,
+            "fee_adjusted_net_pnl_usd": round(net_pnl, 2),
+            "max_drawdown_pct": round(max_dd_pct, 2),
+            "veto_breakdown_7d": _get_veto_breakdown_7d(),
+            "loss_reasons": loss_reasons,
+            "live_locked": live_locked,
+            "live_lock_reasons": lock_reasons,
+            "launch_checklist": checklist,
+        }
+
+    @app.get("/api/study/diagnostics")
+    async def get_study_diagnostics(_user: str = Depends(require_auth)) -> dict[str, Any]:
+        return _build_study_diagnostics()
+
+    @app.post("/api/study/edge-test-90d")
+    async def run_90d_edge_test(
+        payload: dict[str, Any] = Body(default_factory=dict),
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        sym = str(payload.get("symbol") or "BTC/USDT")
+        if sym not in ALL_SUPPORTED_PAIRS:
+            sym = "BTC/USDT"
+        bars = sync_worker.bars_by_symbol[sym]
+        btc_bars = sync_worker.bars_by_symbol.get("BTC/USDT")
+        source = sync_worker.sync_source
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                hist_bars, hist_src = await fetch_or_load_real_history(
+                    sym, interval="1h", total_bars=2160
+                )
+                if len(hist_bars) >= 60:
+                    bars = hist_bars
+                    source = hist_src
+                if sym != "BTC/USDT":
+                    btc_hist, _ = await fetch_or_load_real_history(
+                        "BTC/USDT", interval="1h", total_bars=2160
+                    )
+                    if len(btc_hist) >= 200:
+                        btc_bars = btc_hist
+            except Exception:
+                pass
+        bt = await run_backtest(
+            sym,
+            bars,
+            equity_usd=float(paper_broker.starting_equity_usd),
+            fee_pct_per_side=0.001,
+            slippage_pct=0.00025,
+            data_source=source,
+            bidirectional=False,
+            strategy="s_plus_ultra",
+            btc_bars=btc_bars,
+        )
+        trades_sim = int(bt.get("trades_simulated") or 0)
+        exp_pct = float(bt.get("expectancy_pct") or 0.0)
+        pf = float(bt.get("profit_factor") or 0.0)
+        metrics = bt.get("metrics") or {}
+        edge_proven = bool(trades_sim >= 5 and exp_pct > 0.0 and pf > 1.0)
+        return {
+            "symbol": sym,
+            "data_source": source,
+            "bars_tested": int(bt.get("bars_tested") or len(bars)),
+            "trades_simulated": trades_sim,
+            "win_rate_pct": float(metrics.get("win_rate_pct") or 0.0),
+            "expectancy_pct": exp_pct,
+            "profit_factor": pf,
+            "monte_carlo_p95_dd_pct": float(bt.get("monte_carlo_p95_dd_pct") or 0.0),
+            "fee_model": "0.25% round-trip (0.10%/side fee + 0.025%/side slip)",
+            "edge_proven": edge_proven,
+            "warning": None if edge_proven else "EDGE NOT PROVEN — FIX FILTERS BEFORE LIVE",
+        }
+
     @app.get("/api/live/account")
     async def get_live_account(_user: str = Depends(require_auth)) -> dict[str, Any]:
         masked = integrations.get_masked()
         has_keys = bool(live_broker.api_key and live_broker.api_secret)
         pin_locked, lock_rem = pin_guard.is_locked()
+        live_locked, lock_reasons = _evaluate_live_lock()
         balances: dict[str, Any] = {}
         if exec_mode != "PAPER" and has_keys:
             try:
@@ -2210,6 +2487,8 @@ def create_app(
             "pin_configured": bool(pin_guard._resolve_expected()),
             "pin_locked": pin_locked,
             "pin_lock_remaining_sec": lock_rem,
+            "live_locked": live_locked,
+            "live_lock_reasons": lock_reasons,
             "balances": balances,
             "live_intents": kb.list_live_intents(limit=25),
         }
@@ -2220,6 +2499,16 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
+        _, lock_reasons = _evaluate_live_lock()
+        is_cloud_run = "CLOUD_RUN_SANDBOX" in lock_reasons
+        weak_pwd = "WEAK_OR_DEFAULT_PASSWORD" in lock_reasons
+        missing_allow = "ALLOW_LIVE_EXECUTION_NOT_ENABLED" in lock_reasons
+        if is_cloud_run or weak_pwd or (exec_mode != "BINANCE_TESTNET" and missing_allow):
+            raise HTTPException(
+                status_code=403,
+                detail=f"LIVE_LOCKED_SANDBOX: {', '.join(lock_reasons)}",
+            )
+
         pin_ok, pin_reason = pin_guard.verify(req.pin)
         if not pin_ok:
             code = 429 if pin_reason == "PIN_LOCKED_15M" else 403
@@ -2253,6 +2542,15 @@ def create_app(
         )
         tp2 = req.take_profit_2 if req.take_profit_2 is not None else b.take_profit_2
         quote_usdt = float(req.quote_usdt if req.quote_usdt is not None else 50.0)
+        max_live_cap = float(os.environ.get("MAX_LIVE_TRADE_USD", "50.0"))
+        if exec_mode == "LIVE_SPOT" and quote_usdt > max_live_cap:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Live Spot per-trade cap exceeded "
+                    f"(${quote_usdt:.2f} > ${max_live_cap:.2f})"
+                ),
+            )
         dossier_id = req.dossier_id or b.dossier_id or str(uuid4())
 
         res = await live_broker.execute_spot_long(

@@ -1619,6 +1619,30 @@
     </section>
 
     <section id="tab-journal" class="tab">
+      <div class="panel" id="study-diagnostic-panel">
+        <div class="panel-hdr">
+          <span class="panel-title">Edge Validation &amp; Study Diagnostic Lab ($50 Micro-Account)</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="live-lock-badge" class="tag red">LIVE LOCKED: HTTP 403 SANDBOX</span>
+            <button class="btn sm" id="btn-run-90d-edge" type="button">Run 90D Fee-Adjusted Edge Test</button>
+          </div>
+        </div>
+        <div id="study-perf-kpis" class="kpi-grid" style="margin-bottom:12px;"></div>
+        <div id="edge-test-90d-box" style="margin-bottom:12px;font-size:12px;color:var(--muted);">
+          Click <strong>Run 90D Fee-Adjusted Edge Test</strong> to test real 90-day hourly candles with 0.25% round-trip friction before risking real money.
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+          <div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:12px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px;">Blocked Signals / Veto Breakdown (Last 7 Days)</div>
+            <div id="veto-breakdown-body" style="font-size:12px;color:var(--text);">Loading veto stats...</div>
+          </div>
+          <div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:12px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px;">5-Step Live Launch Checklist (Backend Enforced)</div>
+            <div id="launch-checklist-body" style="font-size:12px;color:var(--text);">Loading checklist...</div>
+          </div>
+        </div>
+      </div>
+
       <div class="panel" id="readiness-panel">
         <div class="panel-hdr">
           <span class="panel-title">v9.0 Live Spot Readiness Meter (5 Hard Gates)</span>

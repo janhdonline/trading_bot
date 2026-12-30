@@ -1062,15 +1062,158 @@
     const btnEstopConfirm = document.getElementById('btn-estop-confirm');
     if (btnEstopConfirm) btnEstopConfirm.addEventListener('click', confirmEmergencyStop);
 
+    const btn90d = document.getElementById('btn-run-90d-edge');
+    if (btn90d) btn90d.addEventListener('click', run90dEdgeTest);
+
     refreshProDesk(false);
     refreshLabMetrics();
     refreshFreshnessAndBalance();
+    refreshStudyDiagnostics();
     setInterval(refreshFreshnessAndBalance, 30000);
+  }
+
+  async function refreshStudyDiagnostics() {
+    try {
+      const r = await fetch('/api/study/diagnostics', { credentials: 'same-origin' });
+      if (!r.ok) return;
+      const d = await r.json();
+
+      const lockBadge = document.getElementById('live-lock-badge');
+      if (lockBadge) {
+        if (d.live_locked) {
+          lockBadge.className = 'tag red';
+          lockBadge.textContent = 'LIVE LOCKED: HTTP 403 SANDBOX';
+          lockBadge.title = (d.live_lock_reasons || []).join(', ');
+        } else {
+          lockBadge.className = 'tag green';
+          lockBadge.textContent = 'HOST HARDENED (READY)';
+        }
+      }
+
+      const kpiEl = document.getElementById('study-perf-kpis');
+      if (kpiEl) {
+        const net = Number(d.fee_adjusted_net_pnl_usd || 0);
+        const netCls = net >= 0 ? 'pos' : 'neg';
+        const cards = [
+          ['Closed Trades', String(d.closed_trades || 0) + ' / ' + String(d.min_closed_trades || 25) + ' min', ''],
+          ['Study Days', String(d.study_days || 0) + ' / ' + String(d.min_study_days || 14) + ' min', ''],
+          ['Win Rate', Number(d.win_rate_pct || 0).toFixed(1) + '%', ''],
+          ['Expectancy', (Number(d.expectancy_usd || 0) >= 0 ? '+$' : '-$') + Math.abs(Number(d.expectancy_usd || 0)).toFixed(2) + '/trade', netCls],
+          ['Profit Factor', Number(d.profit_factor || 0).toFixed(2), ''],
+          ['Net PnL (After Fees)', (net >= 0 ? '+$' : '-$') + Math.abs(net).toFixed(2), netCls],
+          ['Max Drawdown', Number(d.max_drawdown_pct || 0).toFixed(2) + '%', Number(d.max_drawdown_pct || 0) >= 10 ? 'neg' : ''],
+        ];
+        kpiEl.innerHTML = cards
+          .map(function (c) {
+            return (
+              '<div class="kpi"><span class="k">' +
+              esc(c[0]) +
+              '</span><span class="v mono ' +
+              c[2] +
+              '">' +
+              esc(c[1]) +
+              '</span></div>'
+            );
+          })
+          .join('');
+      }
+
+      const vetoEl = document.getElementById('veto-breakdown-body');
+      if (vetoEl && d.veto_breakdown_7d) {
+        const entries = Object.entries(d.veto_breakdown_7d);
+        let html = entries
+          .map(function (kv) {
+            return (
+              '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border);">' +
+              '<span>' + esc(kv[0]) + '</span>' +
+              '<span class="mono" style="font-weight:700;">' + esc(String(kv[1])) + '</span>' +
+              '</div>'
+            );
+          })
+          .join('');
+        const losses = d.loss_reasons ? Object.entries(d.loss_reasons) : [];
+        if (losses.length) {
+          html +=
+            '<div style="margin-top:8px;font-size:11px;color:var(--muted);">Loss Reasons: ' +
+            losses
+              .map(function (kv) {
+                return esc(kv[0] + ' (' + kv[1] + ')');
+              })
+              .join(' · ') +
+            '</div>';
+        }
+        vetoEl.innerHTML = html;
+      }
+
+      const chkEl = document.getElementById('launch-checklist-body');
+      if (chkEl && Array.isArray(d.launch_checklist)) {
+        chkEl.innerHTML = d.launch_checklist
+          .map(function (s) {
+            const ok = Boolean(s.passed);
+            const cls = ok ? 'pos' : 'neg';
+            const icon = ok ? 'PASS' : 'LOCKED';
+            return (
+              '<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);">' +
+              '<div><strong>' + esc(String(s.step) + '. ' + s.label) + '</strong>' +
+              '<div style="font-size:11px;color:var(--muted);">' + esc(s.detail || '') + '</div></div>' +
+              '<span class="mono ' + cls + '" style="font-weight:700;white-space:nowrap;">' + icon + '</span>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
+    } catch (_) {}
+  }
+
+  async function run90dEdgeTest() {
+    const btn = document.getElementById('btn-run-90d-edge');
+    const box = document.getElementById('edge-test-90d-box');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Running 90D Test...';
+    }
+    if (box) box.textContent = 'Running 90-day hourly walk-forward test with 0.25% round-trip friction...';
+    try {
+      const r = await fetch('/api/study/edge-test-90d', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'quant-ui' },
+        body: JSON.stringify({ symbol: 'BTC/USDT' }),
+      });
+      const d = await r.json().catch(function () { return {}; });
+      if (!r.ok) {
+        if (box) box.innerHTML = '<span class="neg">Edge test failed: ' + esc(d.detail || ('HTTP ' + r.status)) + '</span>';
+      } else if (box) {
+        const warnHtml = d.warning
+          ? '<div style="margin-top:8px;padding:10px 12px;border-radius:8px;background:rgba(248,113,113,0.14);border:1px solid rgba(248,113,113,0.5);color:#fca5a5;font-weight:800;">' +
+            esc(d.warning) +
+            '</div>'
+          : '<div style="margin-top:8px;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.45);color:#34d399;font-weight:800;">POSITIVE FEE-ADJUSTED EDGE OBSERVED (Continue Paper Study)</div>';
+        box.innerHTML =
+          '<div class="mono" style="font-size:12px;">' +
+          '<strong>' + esc(d.symbol || 'BTC/USDT') + '</strong> · Bars: ' + esc(String(d.bars_tested || 0)) +
+          ' · Trades: ' + esc(String(d.trades_simulated || 0)) +
+          ' · Win Rate: ' + Number(d.win_rate_pct || 0).toFixed(1) + '%' +
+          ' · Expectancy: ' + Number(d.expectancy_pct || 0).toFixed(3) + '%' +
+          ' · PF: ' + Number(d.profit_factor || 0).toFixed(2) +
+          ' · Friction: ' + esc(d.fee_model || '0.25%') +
+          '</div>' +
+          warnHtml;
+      }
+    } catch (e) {
+      if (box) box.innerHTML = '<span class="neg">Network error running 90D edge test.</span>';
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Run 90D Fee-Adjusted Edge Test';
+      }
+    }
   }
 
   window.ProDeskV9 = {
     refreshProDesk: refreshProDesk,
     refreshLabMetrics: refreshLabMetrics,
+    refreshStudyDiagnostics: refreshStudyDiagnostics,
     applyFocusMode: applyFocusMode,
     applyUiMode: applyUiMode,
   };
