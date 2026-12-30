@@ -143,6 +143,7 @@ class LiveSyncWorker:
         self.ticker_24h_by_symbol: dict[str, dict[str, float]] = {}
         self.bid_ask_by_symbol: dict[str, tuple[float, float, float]] = {}
         self.last_sync_by_symbol: dict[str, float] = {}
+        self.last_ws_tick_by_symbol: dict[str, float] = {}
         self.news: list[dict[str, str]] = [
             {
                 "source": "coindesk",
@@ -246,13 +247,20 @@ class LiveSyncWorker:
             "bybit_demo",
             "binance_demo",
         )
-        last_ts = self.last_sync_by_symbol.get(symbol) or self.last_sync_ts
-        age_sec = round(max(0.0, time.time() - last_ts), 1) if last_ts > 0 else None
+        now_ts = time.time()
+        candle_ts = self.last_sync_by_symbol.get(symbol) or self.last_sync_ts
+        ws_ts = self.last_ws_tick_by_symbol.get(symbol) or 0.0
+        candle_sync_age_sec = round(max(0.0, now_ts - candle_ts), 1) if candle_ts > 0 else None
+        ws_tick_age_sec = round(max(0.0, now_ts - ws_ts), 1) if ws_ts > 0 else None
+        latest_ts = max(candle_ts, ws_ts)
+        age_sec = round(max(0.0, now_ts - latest_ts), 1) if latest_ts > 0 else None
         return {
             "is_live_data": is_live,
             "sync_source": self.sync_source,
             "ws_source": ws_source or ("binance_ws" if ws_connected else "rest_polling"),
             "age_sec": age_sec,
+            "candle_sync_age_sec": candle_sync_age_sec,
+            "ws_tick_age_sec": ws_tick_age_sec,
             "ws_connected": ws_connected,
             "candle_close_sec": self.candle_close_sec(timeframe),
         }
@@ -297,6 +305,7 @@ class LiveSyncWorker:
         sym = str(evt.get("symbol", ""))
         if sym not in self.bars_by_symbol:
             return
+        self.last_ws_tick_by_symbol[sym] = time.time()
         bid = float(evt.get("bid") or 0.0)
         ask = float(evt.get("ask") or 0.0)
         if bid > 0 and ask > 0:
@@ -331,6 +340,7 @@ class LiveSyncWorker:
             divergence = abs(price - seed_px) / max(seed_px, 1e-9)
             if self.live_sync_started or divergence > 0.20:
                 return
+        self.last_ws_tick_by_symbol[symbol] = time.time()
         ts_now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         for tf, store in self._tf_stores():
             bars = store.get(symbol)

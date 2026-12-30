@@ -131,7 +131,6 @@ async def run_backtest(
     df = pd.DataFrame([b.model_dump() for b in bars])
     ema20_s = ta.ema(df["close"], length=20)
     ema50_s = ta.ema(df["close"], length=50) if len(df) >= 50 else ema20_s
-    ema80_s = ta.ema(df["close"], length=80) if len(df) >= 80 else ema50_s
     ema200_s = ta.ema(df["close"], length=200) if len(df) >= 200 else ema50_s
     rsi_s = ta.rsi(df["close"], length=14)
     atr_s = ta.atr(df["high"], df["low"], df["close"], length=14)
@@ -156,7 +155,6 @@ async def run_backtest(
     vols = df["volume"].tolist()
     ema20_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema20_s)]
     ema50_arr = [float(v) if pd.notna(v) else closes[idx] for idx, v in enumerate(ema50_s)]
-    ema80_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema80_s)]
     ema200_arr = [float(v) if pd.notna(v) else ema50_arr[idx] for idx, v in enumerate(ema200_s)]
     rsi_arr = [float(v) if pd.notna(v) else 50.0 for v in rsi_s]
     atr_arr = [
@@ -193,10 +191,7 @@ async def run_backtest(
         open_px = opens[i]
         ema20 = ema20_arr[i]
         ema50 = ema50_arr[i]
-        ema80 = ema80_arr[i]
         ema200 = ema200_arr[i]
-        ema200_prev = ema200_arr[max(0, i - 24)]
-        ema200_slope = (ema200 - ema200_prev) / max(ema200_prev, 1e-6)
         rsi = rsi_arr[i]
         prev_rsi = rsi_arr[i - 1]
         atr = max(atr_arr[i], close * 0.004)
@@ -207,33 +202,46 @@ async def run_backtest(
 
         signal_side: Literal["LONG", "SHORT"] | None = None
         if strategy == "s_plus_ultra":
-            # v7.0 S+ ULTRA: HTF EMA80/200 Stack + 24h Slope + Panic RSI + Vol Surge + BTC Align
+            # v9.2 S+ ULTRA: Calibrated EMA20/50 Trend Pullback OR RSI<32 Capitulation Reclaim
             btc_long_ok = btc_is_bull is None or btc_is_bull is True
             btc_short_ok = btc_is_bull is None or btc_is_bull is False
-            if (
-                close > ema200
-                and ema80 > ema200
-                and ema200_slope > 0.0
-                and prev_rsi < 36.0
+            long_pullback = (
+                close > ema50
+                and ema20 > ema50
+                and prev_rsi < 48.0
                 and close > open_px
                 and close > opens[i - 1]
-                and vol_ratio >= 1.10
-                and adx >= 15.0
+                and vol_ratio >= 1.0
+                and adx >= 14.0
                 and btc_long_ok
-            ):
-                signal_side = "LONG"
-            elif (
+            )
+            long_reclaim = (
+                prev_rsi < 32.0
+                and close > open_px
+                and close > highs[i - 1]
+                and vol_ratio >= 1.10
+            )
+            short_pullback = (
                 bidirectional
-                and close < ema200
-                and ema80 < ema200
-                and ema200_slope < 0.0
-                and prev_rsi > 64.0
+                and close < ema50
+                and ema20 < ema50
+                and prev_rsi > 52.0
                 and close < open_px
                 and close < opens[i - 1]
-                and vol_ratio >= 1.10
-                and adx >= 15.0
+                and vol_ratio >= 1.0
+                and adx >= 14.0
                 and btc_short_ok
-            ):
+            )
+            short_reclaim = (
+                bidirectional
+                and prev_rsi > 68.0
+                and close < open_px
+                and close < lows[i - 1]
+                and vol_ratio >= 1.10
+            )
+            if long_pullback or long_reclaim:
+                signal_side = "LONG"
+            elif short_pullback or short_reclaim:
                 signal_side = "SHORT"
         elif strategy == "sniper_sweep":
             # v6.0 Sniper Liquidity-Sweep Pullback: Macro EMA200 + Panic RSI Sweep + Engulfing Close

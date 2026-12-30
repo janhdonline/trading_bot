@@ -102,9 +102,17 @@ class ScannerBot:
 
             fresh = self.sync_worker.get_data_freshness(sym)
             age_sec = fresh.get("age_sec")
-            is_stale = bool(
-                fresh.get("is_live_data") and age_sec is not None and float(age_sec) > 180.0
-            )
+            ws_tick_age = fresh.get("ws_tick_age_sec")
+            candle_sync_age = fresh.get("candle_sync_age_sec")
+            ws_fresh = ws_tick_age is not None and float(ws_tick_age) <= 180.0
+            candles_too_old = candle_sync_age is not None and float(candle_sync_age) > 3600.0
+            if fresh.get("is_live_data"):
+                if ws_fresh and not candles_too_old:
+                    is_stale = False
+                else:
+                    is_stale = bool(age_sec is not None and float(age_sec) > 180.0)
+            else:
+                is_stale = False
             bars = snap.ohlcv or []
             latest_range = (bars[-1].high - bars[-1].low) if bars else 0.0
             ema20_atr = 0.0

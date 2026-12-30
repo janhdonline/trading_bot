@@ -2451,6 +2451,10 @@ def create_app(
         exp_pct = float(bt.get("expectancy_pct") or 0.0)
         pf = float(bt.get("profit_factor") or 0.0)
         metrics = bt.get("metrics") or {}
+        start_eq = float(paper_broker.starting_equity_usd)
+        end_eq = float(bt.get("ending_equity_usd") or start_eq)
+        net_pnl_usd = round(end_eq - start_eq, 2)
+        exp_usd = round(net_pnl_usd / trades_sim, 4) if trades_sim > 0 else 0.0
         edge_proven = bool(trades_sim >= 5 and exp_pct > 0.0 and pf > 1.0)
         return {
             "symbol": sym,
@@ -2459,7 +2463,11 @@ def create_app(
             "trades_simulated": trades_sim,
             "win_rate_pct": float(metrics.get("win_rate_pct") or 0.0),
             "expectancy_pct": exp_pct,
+            "expectancy_usd": exp_usd,
             "profit_factor": pf,
+            "starting_equity_usd": round(start_eq, 2),
+            "ending_equity_usd": round(end_eq, 2),
+            "fee_adjusted_net_pnl_usd": net_pnl_usd,
             "monte_carlo_p95_dd_pct": float(bt.get("monte_carlo_p95_dd_pct") or 0.0),
             "fee_model": "0.25% round-trip (0.10%/side fee + 0.025%/side slip)",
             "edge_proven": edge_proven,
