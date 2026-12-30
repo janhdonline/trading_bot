@@ -422,6 +422,7 @@
       RISK_OFF: 'Global markets are cautious (Risk-Off)',
       WEEKEND_CHOP: 'Weekend market is choppy',
       DD_THROTTLE_S_PLUS_ONLY: 'Drawdown protection active — only top setups allowed',
+      BTC_BEAR_CASH_MODE: 'Market Downtrend — Staying in Cash (Spot Protection)',
     };
     return map[String(code || '').toUpperCase()] || String(code || '').replace(/_/g, ' ');
   }
@@ -450,6 +451,9 @@
     }
     if (hard.length) {
       return humanizeVeto(hard[0]) + '. Protect capital and wait for the next clean opportunity.';
+    }
+    if (String(brief.btc_macro_bias || '').toUpperCase() === 'BEARISH' && modeState !== 'go') {
+      return 'Market Downtrend — Staying in Cash (Spot Protection). Waiting for Bitcoin trend to turn healthy.';
     }
     if (modeState === 'go') {
       const sideWord = brief.side === 'SHORT' ? 'Sell / Short' : 'Buy / Long';
@@ -581,10 +585,82 @@
             ? 'Execute Live Spot (PIN)'
             : 'Log Paper Trade';
       } else if (modeState === 'wait') {
-        primaryBtn.textContent = 'Arm Setup @ Entry';
+        primaryBtn.textContent = 'Auto-Buy at Entry Price';
       } else {
         primaryBtn.textContent = 'Refresh Decision';
       }
+    }
+  }
+
+  let dataIsStale = false;
+
+  async function refreshFreshnessAndBalance() {
+    try {
+      const rh = await fetch('/api/health', { credentials: 'same-origin' });
+      if (rh.ok) {
+        const h = await rh.json();
+        dataIsStale = Boolean(h.data_stale);
+        const staleEl = document.getElementById('stale-data-banner');
+        if (staleEl) staleEl.classList.toggle('open', dataIsStale);
+        const pBtn = document.getElementById('btn-simple-primary');
+        if (pBtn && pBtn.dataset.modeState !== 'stop') {
+          pBtn.disabled = dataIsStale;
+        }
+        const tnEl = document.getElementById('testnet-plumbing-banner');
+        const tnTxt = document.getElementById('testnet-banner-txt');
+        if (tnEl) {
+          tnEl.classList.toggle('open', Boolean(h.testnet_plumbing_banner));
+          if (tnTxt && h.testnet_plumbing_banner) tnTxt.textContent = h.testnet_plumbing_banner;
+        }
+        const safeEl = document.getElementById('simple-safety-pill');
+        if (safeEl) {
+          const isAct = String(h.kill_switch || 'ACTIVE') === 'ACTIVE';
+          safeEl.className = 'tag ' + (isAct ? 'green' : 'red');
+          const txtNode = safeEl.firstChild;
+          if (txtNode && txtNode.nodeType === 3) {
+            txtNode.textContent = isAct ? 'Safety Lock: Ready ' : 'Safety Lock: STOPPED ';
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const rs = await fetch('/api/state', { credentials: 'same-origin' });
+      if (rs.ok) {
+        const st = await rs.json();
+        const acc = st.account || {};
+        const setTxt = function (id, txt) {
+          const el = document.getElementById(id);
+          if (el) el.textContent = txt;
+        };
+        setTxt('simple-bal-total', '$' + fmtNum(acc.current_equity_usd != null ? acc.current_equity_usd : st.equity_usd, 2));
+        setTxt('simple-bal-free', '$' + fmtNum(acc.available_cash_usd != null ? acc.available_cash_usd : st.equity_usd, 2));
+        const net = Number(acc.net_pnl_usd || 0);
+        setTxt('simple-bal-net', (net >= 0 ? '+$' : '-$') + fmtNum(Math.abs(net), 2));
+      }
+    } catch (_) {}
+  }
+
+  async function resetPaperCapital(capUsd) {
+    const stEl = document.getElementById('simple-action-status');
+    if (stEl) stEl.textContent = 'Resetting paper account to $' + capUsd + '...';
+    try {
+      const r = await fetch('/api/paper/reset', {
+        method: 'POST',
+        headers: CSRF_HEADERS,
+        credentials: 'same-origin',
+        body: JSON.stringify({ starting_capital_usd: Number(capUsd) }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        if (stEl) stEl.textContent = d.detail || 'Could not reset balance';
+        return;
+      }
+      if (stEl) stEl.textContent = 'Fresh $' + Number(capUsd).toFixed(0) + ' paper ledger started! Old trades archived.';
+      await refreshFreshnessAndBalance();
+      refreshLabMetrics();
+    } catch (_) {
+      if (stEl) stEl.textContent = 'Network error while resetting balance.';
     }
   }
 
@@ -743,8 +819,46 @@
     const btnLiveConfirm = document.getElementById('btn-live-confirm');
     if (btnLiveConfirm) btnLiveConfirm.addEventListener('click', submitLiveSpotOrder);
 
+    document.querySelectorAll('[data-reset-cap]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        resetPaperCapital(Number(btn.getAttribute('data-reset-cap') || 50));
+      });
+    });
+
+    document.querySelectorAll('.help-q').forEach(function (qBtn) {
+      qBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        const msg = qBtn.getAttribute('data-help') || '';
+        const det = document.getElementById('simple-agent-detail');
+        if (det && msg) {
+          det.textContent = msg;
+          det.classList.add('open');
+        }
+      });
+    });
+
+    const staleRetry = document.getElementById('btn-stale-retry');
+    if (staleRetry) {
+      staleRetry.addEventListener('click', function () {
+        refreshProDesk(true);
+        refreshFreshnessAndBalance();
+      });
+    }
+
+    const mobTrades = document.getElementById('mob-nav-trades');
+    if (mobTrades) {
+      mobTrades.addEventListener('click', function () {
+        setTimeout(function () {
+          const el = document.getElementById('positions-wrap');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      });
+    }
+
     refreshProDesk(false);
     refreshLabMetrics();
+    refreshFreshnessAndBalance();
+    setInterval(refreshFreshnessAndBalance, 30000);
   }
 
   window.ProDeskV9 = {

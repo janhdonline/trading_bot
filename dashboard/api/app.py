@@ -346,12 +346,19 @@ def create_app(
         sync_worker=sync_worker,
     )
 
+    watchdog_state: dict[str, float] = {
+        "last_ws_mono": boot_mono,
+        "last_desk_mono": boot_mono,
+    }
+
     async def _ensure_pro_brief(force: bool = False) -> ProDecisionBrief:
         if force or copilot_bot.latest_brief is None:
-            return await copilot_bot.run_desk_cycle(
+            b = await copilot_bot.run_desk_cycle(
                 execution_mode=exec_mode,
                 equity_usd=float(state["equity_usd"]),
             )
+            watchdog_state["last_desk_mono"] = time.monotonic()
+            return b
         return copilot_bot.latest_brief
 
     def _brief_payload(b: ProDecisionBrief) -> dict[str, Any]:
@@ -368,6 +375,9 @@ def create_app(
                 "spot_short_warning": b.short_spot_warning,
                 "session_label": str(sess.get("session_name") or sess.get("killzone") or "—"),
                 "macro_stance": str(mac.get("macro_stance") or "NEUTRAL"),
+                "btc_macro_bias": sync_worker.get_btc_macro_bias(),
+                "starter_core_4": ["BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT"],
+                "brief_age_sec": int(max(0.0, time.monotonic() - watchdog_state["last_desk_mono"])),
             }
         )
         return out
@@ -771,6 +781,30 @@ def create_app(
                 pass
             await asyncio.sleep(30.0)
 
+    async def _heartbeat_watchdog_loop() -> None:
+        while True:
+            try:
+                now_m = time.monotonic()
+                ws_age = now_m - watchdog_state["last_ws_mono"]
+                desk_age = now_m - watchdog_state["last_desk_mono"]
+                if ws_age > 300.0:
+                    _notify_telegram_bg(
+                        "watchdog:ws",
+                        f"<b>WATCHDOG WARNING:</b> Live price feed silent for {int(ws_age)}s.",
+                        cooldown_sec=1800.0,
+                    )
+                if desk_age > 1200.0:
+                    _notify_telegram_bg(
+                        "watchdog:desk",
+                        f"<b>WATCHDOG WARNING:</b> 15m Desk cycle stale for {int(desk_age)}s.",
+                        cooldown_sec=1800.0,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(60.0)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         bg_tasks: list[asyncio.Task[Any]] = []
@@ -787,6 +821,7 @@ def create_app(
             if not os.environ.get("PYTEST_CURRENT_TEST"):
                 try:
                     await asyncio.wait_for(sync_worker.sync_all_pairs(), timeout=8.0)
+                    watchdog_state["last_ws_mono"] = time.monotonic()
                 except Exception:
                     pass
             bg_tasks.append(
@@ -803,6 +838,7 @@ def create_app(
                 )
             )
             bg_tasks.append(asyncio.create_task(_autonomous_s_plus_radar_loop()))
+            bg_tasks.append(asyncio.create_task(_heartbeat_watchdog_loop()))
             _ensure_telegram_poller()
             if not os.environ.get("PYTEST_CURRENT_TEST"):
                 copilot_bot.start_background_loop(900.0)
@@ -972,6 +1008,23 @@ def create_app(
             "region_ok": live_broker.region_ok,
             "region_status": live_broker.region_status,
             "uptime_sec": int(time.monotonic() - boot_mono),
+            "price_age_sec": int(
+                max(
+                    0.0,
+                    time.time() - sync_worker.last_sync_ts
+                    if sync_worker.last_sync_ts > 0
+                    else (time.monotonic() - watchdog_state["last_ws_mono"]),
+                )
+            ),
+            "brief_age_sec": int(max(0.0, time.monotonic() - watchdog_state["last_desk_mono"])),
+            "data_stale": bool(
+                (
+                    (time.time() - sync_worker.last_sync_ts) > 60.0
+                    if sync_worker.last_sync_ts > 0
+                    else False
+                )
+                or (time.monotonic() - watchdog_state["last_desk_mono"]) > 1200.0
+            ),
             "kill_switch": risk_engine.kill_switch_state,
             "ws_connected": ws_stream.connected,
             "ws_source": ws_stream.active_ws_source,
