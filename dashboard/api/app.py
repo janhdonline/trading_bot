@@ -51,7 +51,12 @@ from intelligence.confluence_gate import ConfluenceGate, get_pair_edge_tier
 from intelligence.discipline_guard import DisciplineGuard
 from intelligence.fact_builder import FactBuilder
 from intelligence.knowledge_base import KnowledgeBase
-from intelligence.paper_broker import PaperBroker
+from intelligence.paper_broker import (
+    PaperBroker,
+    apply_entry_friction,
+    apply_exit_friction,
+    evaluate_spread_fee_drag,
+)
 from intelligence.session_filter import SessionFilter, format_bst
 from plugins.backtest_engine.adapter import run_backtest
 from plugins.derivatives_radar.adapter import DerivativesRadarPlugin
@@ -157,6 +162,10 @@ class LiveExecuteRequest(BaseModel):
     risk_pct: float = Field(ge=0.005, le=0.01, default=0.005)
 
 
+class PaperResetRequest(BaseModel):
+    starting_capital_usd: float = Field(default=50.0, ge=10.0, le=1000000.0)
+
+
 class BacktestRequest(BaseModel):
     symbol: str = "BTC/USDT"
     equity_usd: float = Field(gt=0, default=10000.0)
@@ -190,7 +199,7 @@ def create_app(
 
     from core.firestore_sync import FirestoreSync
 
-    firestore_sync = FirestoreSync()
+    firestore_sync = FirestoreSync(require_restore_first=True)
     if firestore_sync.enabled:
         firestore_sync.restore_into_sqlite(resolved_db)
 
@@ -201,8 +210,23 @@ def create_app(
         kb=kb,
         risk_engine=risk_engine,
         starting_equity_usd=10000.0,
-        fee_pct_per_side=0.0006,
+        fee_pct_per_side=0.001,
     )
+    idempotency_cache: dict[str, float] = {}
+
+    def _enforce_idempotency(action_key: str, ttl_sec: float = 5.0) -> None:
+        now_m = time.monotonic()
+        expired = [k for k, ts in idempotency_cache.items() if now_m - ts > 60.0]
+        for k in expired:
+            idempotency_cache.pop(k, None)
+        prev = idempotency_cache.get(action_key)
+        if prev is not None and (now_m - prev) < ttl_sec:
+            raise HTTPException(
+                status_code=409,
+                detail="Duplicate request blocked (5s idempotency safety guard)",
+            )
+        idempotency_cache[action_key] = now_m
+
     llm_client = UniversalLLMClient(config_path=llm_cfg_path, state_store=kb)
     integrations = IntegrationsStore(config_path=integrations_cfg_path, state_store=kb)
     sync_worker = LiveSyncWorker(integrations=integrations, kb=kb)
@@ -236,7 +260,7 @@ def create_app(
     state: dict[str, Any] = {
         "symbol": "BTC/USDT",
         "timeframe": "1h",
-        "equity_usd": 10000.0,
+        "equity_usd": paper_broker.starting_equity_usd,
         "risk_pct": 0.0075,
         "latest_dossier": TradeDossier(symbol="BTC/USDT", entry_price=bars_btc[-1].close),
         "latest_fact": None,
@@ -1468,6 +1492,18 @@ def create_app(
         rec_id = kb.record_decision(dossier, state["latest_regime"], status="GEMINI_REVIEWED")
         return {"ok": True, "record_id": rec_id, "symbol": dossier.symbol, "note": clean_note}
 
+    @app.post("/api/paper/reset")
+    async def reset_paper_account(
+        req: PaperResetRequest,
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        _enforce_idempotency(f"paper_reset:{req.starting_capital_usd:.2f}")
+        res = paper_broker.reset_account(req.starting_capital_usd)
+        state["equity_usd"] = paper_broker.starting_equity_usd
+        return res
+
+    @app.post("/api/paper/open")
     @app.post("/api/positions/open")
     async def open_position(
         req: OpenPositionRequest,
@@ -1480,9 +1516,24 @@ def create_app(
         side: Literal["LONG", "SHORT"] = req.side
         is_short = side == "SHORT"
 
-        entry = req.entry_price or (
-            dossier.entry_price if dossier.symbol == sym and dossier.entry_price > 0 else snap.price
-        )
+        ba = sync_worker.bid_ask_by_symbol.get(sym)
+        best_bid = ba[0] if ba and ba[0] > 0 else (snap.bid if snap.bid > 0 else None)
+        best_ask = ba[1] if ba and ba[1] > 0 else (snap.ask if snap.ask > 0 else None)
+
+        if req.entry_price:
+            entry = req.entry_price
+        else:
+            raw_entry = (
+                dossier.entry_price
+                if dossier.symbol == sym and dossier.entry_price > 0
+                else snap.price
+            )
+            entry = apply_entry_friction(
+                raw_entry, best_ask=best_ask, best_bid=best_bid, side=side
+            )
+
+        _enforce_idempotency(f"open:{sym}:{side}:{round(entry, 4)}:{req.risk_pct:.4f}")
+
         if req.stop_loss:
             sl = req.stop_loss
         elif dossier.symbol == sym and dossier.stop_loss > 0 and (
@@ -1518,10 +1569,24 @@ def create_app(
         else:
             tp2 = max(entry * 0.02, entry - dist * 2.5) if is_short else entry + dist * 2.5
 
+        fee_drag = evaluate_spread_fee_drag(
+            entry_price=entry,
+            stop_loss=sl,
+            take_profit=tp2,
+            spread_pct=snap.spread_pct,
+            fee_pct_per_side=paper_broker.fee_pct_per_side,
+        )
+        if not fee_drag["ok"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Blocked: {'; '.join(fee_drag['warnings'])}",
+            )
+
+        effective_equity = min(req.equity_usd, paper_broker.starting_equity_usd)
         open_heat = kb.get_open_portfolio_heat_pct()
         same_dir_risk, open_syms = kb.get_directional_exposure(side)
         verdict = risk_engine.evaluate(
-            equity_usd=req.equity_usd,
+            equity_usd=effective_equity,
             entry_price=entry,
             stop_loss=sl,
             take_profit=tp2,
@@ -1540,6 +1605,18 @@ def create_app(
             raise HTTPException(
                 status_code=400,
                 detail=f"Blocked by RiskEngine: {', '.join(verdict.vetoes)}",
+            )
+
+        cash_ok, avail_cash = paper_broker.check_cash_available(
+            verdict.position_size_usd, sync_worker.current_prices()
+        )
+        if not cash_ok:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Insufficient available cash: need ${verdict.position_size_usd:.2f}, "
+                    f"available ${avail_cash:.2f}"
+                ),
             )
 
         pos_id = str(uuid4())
@@ -1578,7 +1655,9 @@ def create_app(
         return {
             "ok": True,
             "position": pos,
+            "fee_drag": fee_drag,
             "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
+            "account": paper_broker.account_summary(sync_worker.current_prices()),
         }
 
     @app.post("/api/positions/{position_id}/close")
@@ -1587,12 +1666,23 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
+        _enforce_idempotency(f"close:{position_id}")
         prices = sync_worker.current_prices()
         open_pos = kb.list_open_positions(prices)
         target = next((p for p in open_pos if p["id"] == position_id), None)
         if not target:
             raise HTTPException(status_code=404, detail="Open demo position not found")
-        exit_price = float(prices.get(target["symbol"], target["entry_price"]))
+        sym = str(target["symbol"])
+        side: Literal["LONG", "SHORT"] = (
+            "SHORT" if str(target.get("side", "LONG")).upper() == "SHORT" else "LONG"
+        )
+        ba = sync_worker.bid_ask_by_symbol.get(sym)
+        best_bid = ba[0] if ba and ba[0] > 0 else None
+        best_ask = ba[1] if ba and ba[1] > 0 else None
+        raw_exit = float(prices.get(sym, target["entry_price"]))
+        exit_price = apply_exit_friction(
+            raw_exit, best_bid=best_bid, best_ask=best_ask, side=side
+        )
         closed = kb.close_demo_position(
             position_id, exit_price, fee_pct_per_side=paper_broker.fee_pct_per_side
         )
@@ -1600,6 +1690,7 @@ def create_app(
             "ok": True,
             "closed": closed,
             "portfolio_heat_pct": kb.get_open_portfolio_heat_pct(),
+            "account": paper_broker.account_summary(sync_worker.current_prices()),
         }
 
     @app.post("/api/positions/{position_id}/breakeven")
@@ -1639,6 +1730,7 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         sym = req.symbol if req.symbol in ALL_SUPPORTED_PAIRS else state["symbol"]
+        _enforce_idempotency(f"arm:{sym}:{req.side}:{round(req.trigger_price, 4)}")
         snap = sync_worker.build_snapshot(sym)
         is_short = req.side == "SHORT"
         if (is_short and req.stop_loss <= req.trigger_price) or (
@@ -1658,10 +1750,11 @@ def create_app(
                 else req.trigger_price + dist * 2.5
             )
         )
+        effective_equity = min(req.equity_usd, paper_broker.starting_equity_usd)
         open_heat = kb.get_open_portfolio_heat_pct()
         same_dir_risk, open_syms = kb.get_directional_exposure(req.side)
         verdict = risk_engine.evaluate(
-            equity_usd=req.equity_usd,
+            equity_usd=effective_equity,
             entry_price=req.trigger_price,
             stop_loss=req.stop_loss,
             take_profit=tp2,
@@ -1681,6 +1774,17 @@ def create_app(
                 status_code=400,
                 detail=f"Blocked by RiskEngine: {', '.join(verdict.vetoes)}",
             )
+        cash_ok, avail_cash = paper_broker.check_cash_available(
+            verdict.position_size_usd, sync_worker.current_prices()
+        )
+        if not cash_ok:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Insufficient available cash to arm: need ${verdict.position_size_usd:.2f}, "
+                    f"available ${avail_cash:.2f}"
+                ),
+            )
 
         order = kb.create_pending_order(
             symbol=sym,
@@ -1692,12 +1796,16 @@ def create_app(
             current_price=snap.price,
             invalidation_price=req.invalidation_price or req.stop_loss,
             trigger_condition=req.trigger_condition,
-            equity_usd=req.equity_usd,
+            equity_usd=effective_equity,
             risk_pct=req.risk_pct,
             note=req.note,
         )
         enriched = _enrich_pending_orders([order], sync_worker.current_prices())[0]
-        return {"ok": True, "order": enriched}
+        return {
+            "ok": True,
+            "order": enriched,
+            "account": paper_broker.account_summary(sync_worker.current_prices()),
+        }
 
     @app.delete("/api/orders/{order_id}")
     async def delete_pending_order(
@@ -1705,6 +1813,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
+        _enforce_idempotency(f"cancel_order:{order_id}")
         ok = kb.cancel_pending_order(order_id, reason="Canceled by user")
         if not ok:
             raise HTTPException(status_code=404, detail="Pending order not found")
@@ -1813,6 +1922,7 @@ def create_app(
         _user: str = Depends(require_auth),
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
+        _enforce_idempotency(f"kill_switch:{req.action}:{req.confirmation}")
         canceled: list[str] = []
         if req.action in ("SOFT", "HARD"):
             risk_engine.trigger_kill_switch(req.action)

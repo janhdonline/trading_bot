@@ -8,6 +8,76 @@ from core.risk_engine import RiskEngine
 from intelligence.knowledge_base import KnowledgeBase
 
 
+def apply_entry_friction(
+    last_price: float,
+    *,
+    best_ask: float | None = None,
+    best_bid: float | None = None,
+    side: Literal["LONG", "SHORT"] = "LONG",
+) -> float:
+    """Apply realistic Binance Spot entry friction: Best Ask + 0.05% (fallback last + 0.08%)."""
+    if side == "SHORT":
+        if best_bid is not None and best_bid > 0:
+            return round(best_bid * 0.9995, 6)
+        return round(last_price * 0.9992, 6)
+    if best_ask is not None and best_ask > 0:
+        return round(best_ask * 1.0005, 6)
+    return round(last_price * 1.0008, 6)
+
+
+def apply_exit_friction(
+    last_price: float,
+    *,
+    best_bid: float | None = None,
+    best_ask: float | None = None,
+    side: Literal["LONG", "SHORT"] = "LONG",
+) -> float:
+    """Apply realistic exit fill friction: Best Bid - 0.05% (fallback last - 0.08%)."""
+    if side == "SHORT":
+        if best_ask is not None and best_ask > 0:
+            return round(best_ask * 1.0005, 6)
+        return round(last_price * 1.0008, 6)
+    if best_bid is not None and best_bid > 0:
+        return round(best_bid * 0.9995, 6)
+    return round(last_price * 0.9992, 6)
+
+
+def evaluate_spread_fee_drag(
+    *,
+    entry_price: float,
+    stop_loss: float,
+    take_profit: float,
+    spread_pct: float = 0.0,
+    fee_pct_per_side: float = 0.001,
+) -> dict[str, Any]:
+    """Spread & Fee-Drag Gate: flags spread > 0.15%, fee > 15% of TP, or SL < 0.60%."""
+    warnings: list[str] = []
+    if entry_price <= 0:
+        return {"ok": False, "warnings": ["Invalid entry price"]}
+    sl_dist_pct = abs(entry_price - stop_loss) / entry_price
+    tp_dist_pct = abs(take_profit - entry_price) / entry_price
+    rt_fee_pct = fee_pct_per_side * 2.0
+    fee_to_tp_pct = (rt_fee_pct / tp_dist_pct) if tp_dist_pct > 0 else 1.0
+
+    if spread_pct > 0.0015:
+        warnings.append(f"High Spread / Fee Drag: live spread {spread_pct*100:.2f}% > 0.15%")
+    if sl_dist_pct < 0.006:
+        warnings.append(
+            f"High Spread / Fee Drag: stop-loss distance {sl_dist_pct*100:.2f}% < 0.60%"
+        )
+    if fee_to_tp_pct > 0.15:
+        warnings.append(
+            f"High Spread / Fee Drag: round-trip fee is {fee_to_tp_pct*100:.1f}% of TP (> 15%)"
+        )
+    return {
+        "ok": len(warnings) == 0,
+        "warnings": warnings,
+        "spread_pct": round(spread_pct * 100.0, 4),
+        "sl_distance_pct": round(sl_dist_pct * 100.0, 4),
+        "fee_to_tp_ratio_pct": round(fee_to_tp_pct * 100.0, 2),
+    }
+
+
 class PaperBroker:
     """Automated paper-execution engine: Armed Trigger Orders, SL/TP1/TP2, fees, & -2% daily cap."""
 
@@ -21,10 +91,18 @@ class PaperBroker:
     ) -> None:
         self.kb = kb
         self.risk_engine = risk_engine
-        self.starting_equity_usd = starting_equity_usd
         self.max_daily_loss_pct = max_daily_loss_pct
         self.fee_pct_per_side = float(fee_pct_per_side)
         init_db(self.kb.db_path)
+        stored_eq = self.kb.get_system_state("paper_starting_equity_usd")
+        if stored_eq is not None:
+            try:
+                val = float(stored_eq)
+                self.starting_equity_usd = val if val > 0 else starting_equity_usd
+            except ValueError:
+                self.starting_equity_usd = starting_equity_usd
+        else:
+            self.starting_equity_usd = starting_equity_usd
 
     def process_pending_orders(
         self,
@@ -383,6 +461,87 @@ class PaperBroker:
             "kill_switch": self.risk_engine.kill_switch_state,
         }
 
+    def reset_account(
+        self,
+        starting_capital_usd: float = 50.0,
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Atomic $50 (or preset) capital reset: archive prior history & start fresh ledger."""
+        cap = round(max(10.0, float(starting_capital_usd)), 2)
+        now = now_utc or datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        today_prefix = now.strftime("%Y-%m-%d")
+
+        archived_positions: list[dict[str, Any]] = []
+        archived_orders: list[dict[str, Any]] = []
+        with db_session(self.kb.db_path) as conn:
+            pos_rows = conn.execute(
+                "SELECT id, symbol, side FROM demo_positions WHERE status != 'ARCHIVED'"
+            ).fetchall()
+            archived_positions = [dict(r) for r in pos_rows]
+            conn.execute(
+                "UPDATE demo_positions SET status = 'ARCHIVED', closed_at = COALESCE(closed_at, ?) "
+                "WHERE status != 'ARCHIVED'",
+                (now_iso,),
+            )
+
+            ord_rows = conn.execute(
+                "SELECT id, symbol FROM pending_orders WHERE status != 'ARCHIVED'"
+            ).fetchall()
+            archived_orders = [dict(r) for r in ord_rows]
+            conn.execute(
+                "UPDATE pending_orders SET status = 'ARCHIVED', updated_at = ? "
+                "WHERE status != 'ARCHIVED'",
+                (now_iso,),
+            )
+
+            conn.execute(
+                "UPDATE trade_journal SET status = 'ARCHIVED' WHERE status != 'ARCHIVED'"
+            )
+            conn.execute("DELETE FROM system_state WHERE key LIKE 'daily_eq_baseline_%'")
+
+        self.starting_equity_usd = cap
+        self.kb.set_system_state("paper_starting_equity_usd", f"{cap:.2f}")
+        self.kb.set_system_state("peak_equity_usd", f"{cap:.2f}")
+        self.kb.set_system_state(f"daily_eq_baseline_{today_prefix}", f"{cap:.2f}")
+        self.kb.set_system_state("paper_study_started_at", now_iso)
+        self.risk_engine.resume_kill_switch("RESUME")
+
+        fs = getattr(self.kb, "firestore_sync", None)
+        if fs is not None and getattr(fs, "enabled", False):
+            for p in archived_positions:
+                fs.upsert_doc(
+                    "demo_positions",
+                    str(p["id"]),
+                    {"id": str(p["id"]), "symbol": str(p["symbol"]), "status": "ARCHIVED"},
+                )
+            for o in archived_orders:
+                fs.upsert_doc(
+                    "pending_orders",
+                    str(o["id"]),
+                    {"id": str(o["id"]), "symbol": str(o["symbol"]), "status": "ARCHIVED"},
+                )
+
+        summary = self.account_summary({}, now_utc=now)
+        return {
+            "ok": True,
+            "starting_capital_usd": cap,
+            "archived_positions": len(archived_positions),
+            "archived_orders": len(archived_orders),
+            "kill_switch": self.risk_engine.kill_switch_state,
+            "account": summary,
+        }
+
+    def check_cash_available(
+        self,
+        required_notional_usd: float,
+        current_prices: dict[str, float],
+    ) -> tuple[bool, float]:
+        """Enforce Cash Reservation: available_cash = total_cash - open_cost - armed_reserved."""
+        summary = self.account_summary(current_prices)
+        avail = float(summary["available_cash_usd"])
+        return (required_notional_usd <= avail + 1e-6), avail
+
     def account_summary(
         self, current_prices: dict[str, float], now_utc: datetime | None = None
     ) -> dict[str, Any]:
@@ -391,13 +550,15 @@ class PaperBroker:
         with db_session(self.kb.db_path) as conn:
             tot_row = conn.execute(
                 "SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS s, "
-                "COALESCE(SUM(fees_paid_usd), 0.0) AS f FROM demo_positions"
+                "COALESCE(SUM(fees_paid_usd), 0.0) AS f FROM demo_positions "
+                "WHERE status != 'ARCHIVED'"
             ).fetchone()
             day_row = conn.execute(
                 """
                 SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS s
                 FROM demo_positions
-                WHERE (closed_at LIKE ? OR (status = 'OPEN' AND opened_at LIKE ?))
+                WHERE status != 'ARCHIVED'
+                  AND (closed_at LIKE ? OR (status = 'OPEN' AND opened_at LIKE ?))
                 """,
                 (f"{today_prefix}%", f"{today_prefix}%"),
             ).fetchone()
@@ -433,14 +594,38 @@ class PaperBroker:
         daily_pnl_usd = round(cur_equity - base_eq, 2)
         daily_pnl_pct = round((daily_pnl_usd / base_eq) * 100.0, 2)
 
+        open_cost = round(sum(float(p.get("notional_usd") or 0.0) for p in open_pos), 2)
+        armed_orders = self.kb.list_pending_orders(status="ARMED")
+        armed_reserved = 0.0
+        for o in armed_orders:
+            trig = float(o.get("trigger_price") or 0.0)
+            sl_o = float(o.get("stop_loss") or 0.0)
+            risk_pct_o = float(o.get("risk_pct") or 0.005)
+            eq_o = float(o.get("equity_usd") or self.starting_equity_usd)
+            dist_o = abs(trig - sl_o)
+            if trig > 0 and dist_o > 0:
+                est_notional = min(eq_o, (eq_o * risk_pct_o / dist_o) * trig)
+                armed_reserved += est_notional
+        armed_reserved = round(armed_reserved, 2)
+        total_cash = round(self.starting_equity_usd + realized_total, 2)
+        available_cash = round(max(0.0, total_cash - open_cost - armed_reserved), 2)
+        gross_pnl_usd = round(realized_total + fees_total + unrealized, 2)
+        net_pnl_usd = round(realized_total + unrealized, 2)
+
         return {
             "starting_equity_usd": self.starting_equity_usd,
             "current_equity_usd": cur_equity,
             "daily_baseline_equity_usd": base_eq,
             "realized_pnl_usd": realized_total,
             "unrealized_pnl_usd": unrealized,
+            "gross_pnl_usd": gross_pnl_usd,
+            "net_pnl_usd": net_pnl_usd,
             "fees_paid_usd": fees_total,
             "daily_pnl_usd": daily_pnl_usd,
             "daily_pnl_pct": daily_pnl_pct,
+            "total_cash_usd": total_cash,
+            "open_cost_usd": open_cost,
+            "armed_reserved_usd": armed_reserved,
+            "available_cash_usd": available_cash,
             "max_daily_loss_pct": round(self.max_daily_loss_pct * 100.0, 2),
         }

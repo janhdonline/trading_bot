@@ -62,6 +62,8 @@ class FirestoreSync:
         project_id: str | None = None,
         database_id: str | None = None,
         timeout_sec: float = 3.0,
+        *,
+        require_restore_first: bool = False,
     ) -> None:
         self.project_id = (
             project_id if project_id is not None else os.getenv("FIRESTORE_PROJECT_ID", "")
@@ -72,10 +74,16 @@ class FirestoreSync:
         self.timeout_sec = timeout_sec
         self._cached_token: str = ""
         self._token_expiry: float = 0.0
+        # Cloud-First Restore Lock: in production, block cloud writes until startup restore finishes
+        self._restore_completed: bool = (not self.enabled) or (not require_restore_first)
 
     @property
     def enabled(self) -> bool:
         return bool(self.project_id and self.database_id)
+
+    @property
+    def restore_completed(self) -> bool:
+        return self._restore_completed
 
     @property
     def base_url(self) -> str:
@@ -107,8 +115,17 @@ class FirestoreSync:
             return None
         return None
 
-    def upsert_doc(self, collection: str, doc_id: str, payload: dict[str, Any]) -> bool:
+    def upsert_doc(
+        self,
+        collection: str,
+        doc_id: str,
+        payload: dict[str, Any],
+        *,
+        allow_before_restore: bool = False,
+    ) -> bool:
         if not self.enabled or not doc_id:
+            return False
+        if not self._restore_completed and not allow_before_restore:
             return False
         token = self._get_access_token()
         if not token:
@@ -157,6 +174,7 @@ class FirestoreSync:
             "pending_orders": 0,
         }
         if not self.enabled:
+            self._restore_completed = True
             return counts
         init_db(db_path)
 
@@ -349,4 +367,5 @@ class FirestoreSync:
                 )
                 counts["live_order_intents"] += 1
 
+        self._restore_completed = True
         return counts
