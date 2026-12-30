@@ -862,65 +862,7 @@
       if (stEl) stEl.textContent = 'Updated just now.';
       return;
     }
-    if (modeState === 'go' && latestBrief.execution_mode && latestBrief.execution_mode !== 'PAPER') {
-      openPinModal();
-      return;
-    }
-    const sym = latestBrief.top_symbol || 'BTC/USDT';
-    const side = latestBrief.side === 'SHORT' ? 'SHORT' : 'LONG';
-    const entry = Number(latestBrief.trigger_price || latestBrief.entry_price || 0);
-    const sl = Number(latestBrief.stop_loss || 0);
-    const tp1 = Number(latestBrief.take_profit_1 || 0);
-    const tp2 = Number(latestBrief.take_profit_2 || 0) || tp1;
-    const riskPct = Number(latestBrief.recommended_risk_pct || 0.005) || 0.005;
-
-    if (modeState === 'wait') {
-      if (stEl) stEl.textContent = 'Arming ' + sym + ' setup...';
-      try {
-        const r = await fetch('/api/orders/arm', {
-          method: 'POST',
-          headers: CSRF_HEADERS,
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            symbol: sym,
-            side: side,
-            trigger_price: entry,
-            stop_loss: sl,
-            take_profit_1: tp1,
-            take_profit_2: tp2,
-            risk_pct: riskPct,
-            note: 'Simple Mode Armed Setup',
-          }),
-        });
-        const d = await r.json();
-        if (stEl) stEl.textContent = r.ok ? 'Setup armed for ' + sym + ' @ ' + fmtPrice(entry) : (d.detail || 'Could not arm setup');
-      } catch (_) {
-        if (stEl) stEl.textContent = 'Network error while arming setup.';
-      }
-      return;
-    }
-
-    if (stEl) stEl.textContent = 'Logging paper trade for ' + sym + '...';
-    try {
-      const r = await fetch('/api/paper/open', {
-        method: 'POST',
-        headers: CSRF_HEADERS,
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          symbol: sym,
-          side: side,
-          entry_price: entry,
-          stop_loss: sl,
-          take_profit_1: tp1,
-          take_profit_2: tp2,
-          risk_pct: riskPct,
-        }),
-      });
-      const d = await r.json();
-      if (stEl) stEl.textContent = r.ok ? 'Paper trade logged for ' + sym + '!' : (d.detail || 'Blocked by safety shield');
-    } catch (_) {
-      if (stEl) stEl.textContent = 'Network error while logging trade.';
-    }
+    openPreTradePreview();
   }
 
   const CLEAN_CHART_OVERLAY_IDS = [
@@ -1106,11 +1048,12 @@
         kpiEl.innerHTML = cards
           .map(function (c) {
             return (
-              '<div class="kpi"><span class="k">' +
+              '<div class="kpi" style="display:flex;flex-direction:column;gap:4px;">' +
+              '<span class="k" style="font-size:10.5px;color:var(--muted);">' +
               esc(c[0]) +
               '</span><span class="v mono ' +
               c[2] +
-              '">' +
+              '" style="font-size:13px;font-weight:700;word-break:break-word;">' +
               esc(c[1]) +
               '</span></div>'
             );
