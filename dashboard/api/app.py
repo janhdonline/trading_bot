@@ -760,6 +760,11 @@ def create_app(
                 live_broker.region_ok = False
                 live_broker.region_status = "UNREACHABLE"
         if run_bg:
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    await asyncio.wait_for(sync_worker.sync_all_pairs(), timeout=8.0)
+                except Exception:
+                    pass
             bg_tasks.append(
                 asyncio.create_task(
                     sync_worker.run_loop(

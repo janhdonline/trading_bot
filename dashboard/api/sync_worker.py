@@ -166,6 +166,11 @@ class LiveSyncWorker:
         self.sync_source: str = "demo_offline_fallback"
         self.last_sync_ts: float = 0.0
         self._rotate_idx: int = 0
+        self.synced_live_symbols: set[str] = set()
+        self.live_sync_started: bool = False
+
+    def is_symbol_synced(self, symbol: str) -> bool:
+        return symbol in self.synced_live_symbols
 
     def _tf_stores(self) -> list[tuple[str, dict[str, list[OHLCVBar]]]]:
         return [
@@ -318,6 +323,14 @@ class LiveSyncWorker:
         """Apply sub-second live tick to all timeframes with automatic UTC candle rollover."""
         if price <= 0:
             return
+        base_bars = self.bars_by_symbol.get(symbol)
+        if not base_bars:
+            return
+        if symbol not in self.synced_live_symbols:
+            seed_px = base_bars[-1].close
+            divergence = abs(price - seed_px) / max(seed_px, 1e-9)
+            if self.live_sync_started or divergence > 0.20:
+                return
         ts_now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         for tf, store in self._tf_stores():
             bars = store.get(symbol)
@@ -508,7 +521,9 @@ class LiveSyncWorker:
             except Exception:
                 pass
 
-        if not fetched:
+        if fetched:
+            self.synced_live_symbols.add(symbol)
+        else:
             self.sync_source = "demo_offline_fallback"
 
         try:
@@ -536,9 +551,11 @@ class LiveSyncWorker:
         }
 
     async def sync_all_pairs(self) -> list[dict[str, Any]]:
-        return list(await asyncio.gather(*[self.sync_once(sym) for sym in SUPPORTED_PAIRS]))
+        self.live_sync_started = True
+        return list(await asyncio.gather(*[self.sync_once(sym) for sym in ALL_SUPPORTED_PAIRS]))
 
     async def run_loop(self, active_symbol_fn: Any, on_tick_cb: Any = None) -> None:
+        self.live_sync_started = True
         booted = False
         while True:
             try:
@@ -547,7 +564,7 @@ class LiveSyncWorker:
                     booted = True
                 else:
                     active = active_symbol_fn()
-                    rot = SUPPORTED_PAIRS[self._rotate_idx % len(SUPPORTED_PAIRS)]
+                    rot = ALL_SUPPORTED_PAIRS[self._rotate_idx % len(ALL_SUPPORTED_PAIRS)]
                     self._rotate_idx += 1
                     targets = {active, rot}
                     await asyncio.gather(*[self.sync_once(sym) for sym in targets])

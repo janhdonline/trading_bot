@@ -50,6 +50,39 @@ class ScannerBot:
         async def _eval_pair(sym: str) -> tuple[FactSheet, float, dict[str, Any]]:
             snap = self.sync_worker.build_snapshot(sym)
             snap.macro_context = dict(macro_context or {})
+            if getattr(self.sync_worker, "live_sync_started", False) and not (
+                self.sync_worker.is_symbol_synced(sym)
+            ):
+                empty_fact = FactSheet(
+                    symbol=sym,
+                    current_price=0.0,
+                    setup_grade="NO_TRADE",
+                    recommended_side="NONE",
+                    confluence_score=0.0,
+                    confluence_passed=False,
+                    confluence_reasons=["SYNCING: awaiting live exchange candles"],
+                )
+                return (
+                    empty_fact,
+                    -999.0,
+                    {
+                        "symbol": sym,
+                        "price": 0.0,
+                        "confluence_score": 0.0,
+                        "desk_rank_score": -999.0,
+                        "setup_grade": "NO_TRADE",
+                        "sync_status": "SYNCING",
+                        "recommended_side": "NONE",
+                        "pair_edge_tier": "TIER_1",
+                        "mtf_alignment": "NEUTRAL",
+                        "passed": False,
+                        "trigger_price": None,
+                        "trigger_distance_pct": 0.0,
+                        "crypto_data_stale": True,
+                        "latest_bar_range": 0.0,
+                        "price_vs_ema20_atr": 0.0,
+                    },
+                )
             fact = await self.fact_builder.build(
                 snap,
                 active_plugins,
@@ -86,6 +119,7 @@ class ScannerBot:
                 "confluence_score": round(fact.confluence_score, 1),
                 "desk_rank_score": round(rank, 2),
                 "setup_grade": fact.setup_grade,
+                "sync_status": "LIVE",
                 "recommended_side": fact.recommended_side,
                 "pair_edge_tier": fact.pair_edge_tier,
                 "mtf_alignment": fact.mtf_alignment,
@@ -106,13 +140,26 @@ class ScannerBot:
         top_fact, _top_rank, top_meta = evaluated[0]
         ranked_rows = [x[2] for x in evaluated]
 
-        # Stage 2: Full Dossier evaluation ONLY on #1 Top Pick
-        dossier: TradeDossier = await self.council.evaluate(
-            top_fact,
-            equity_usd=equity_usd,
-            current_open_risk_pct=open_risk_pct,
-            pair_correlations=self.sync_worker.get_symbol_correlations(top_fact.symbol),
-        )
+        # Stage 2: Full Dossier evaluation ONLY on #1 Top Pick (skip if still SYNCING)
+        if top_meta.get("sync_status") == "SYNCING":
+            dossier = TradeDossier(
+                symbol=top_fact.symbol,
+                action="NO_TRADE",
+                side="NONE",
+                setup_grade="NO_TRADE",
+                entry_price=0.0,
+                stop_loss=0.0,
+                take_profit_1=0.0,
+                take_profit_2=0.0,
+                rationale="SYNCING: waiting for live exchange candles before computing Entry/SL.",
+            )
+        else:
+            dossier = await self.council.evaluate(
+                top_fact,
+                equity_usd=equity_usd,
+                current_open_risk_pct=open_risk_pct,
+                pair_correlations=self.sync_worker.get_symbol_correlations(top_fact.symbol),
+            )
         dossier.macro_context = dict(macro_context or {})
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)

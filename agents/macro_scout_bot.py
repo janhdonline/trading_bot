@@ -60,7 +60,9 @@ class MacroScoutBot:
             headline = f"Macro {stance} | Stables {liq} | F&G {fng_val} ({fng_lbl})"
         else:
             chg_7d = float(fund_res.get("stablecoin_7d_change_pct") or 0.0)
-            headline = f"Macro {stance} | Stables {liq} ({chg_7d:+.2f}%) | F&G {fng_val}"
+            headline = (
+                f"Macro {stance} | Stables {liq} ({chg_7d:+.2f}%) | F&G {fng_val} ({fng_lbl})"
+            )
 
         macro_ctx: dict[str, Any] = {
             "macro_stance": stance,
@@ -76,6 +78,7 @@ class MacroScoutBot:
             "stablecoin_7d_change_pct": fund_res.get("stablecoin_7d_change_pct", 0.0),
             "fear_greed_value": fng_val,
             "fear_greed_label": fng_lbl,
+            "fng_is_fallback": bool(fund_res.get("fng_is_fallback", False)),
             "black_swan_active": swan_active,
             "black_swan_reason": swan_reason,
             "updated_at": now.isoformat(),

@@ -370,6 +370,76 @@ class PublicMarketFeed:
         if not bars_1h:
             raise RuntimeError(f"All 3 real exchange feeds failed for {symbol}")
 
+        # L2 Orderbook Depth Fallback: Binance api.binance.com/api/v3/depth -> OKX V5 books
+        if not bids_raw or not asks_raw:
+            try:
+                async with httpx.AsyncClient(timeout=5.0, transport=self.transport) as depth_c:
+                    r_bn_d = await depth_c.get(
+                        "https://api.binance.com/api/v3/depth",
+                        params={"symbol": pair, "limit": 20},
+                    )
+                    if r_bn_d.status_code == 200:
+                        ob = r_bn_d.json()
+                        raw_b = ob.get("bids", [])
+                        raw_a = ob.get("asks", [])
+                        if raw_b and raw_a:
+                            bid = float(raw_b[0][0])
+                            ask = float(raw_a[0][0])
+                            bid_depth_usd = sum(float(p) * float(q) for p, q in raw_b)
+                            ask_depth_usd = sum(float(p) * float(q) for p, q in raw_a)
+                            tot = bid_depth_usd + ask_depth_usd
+                            if tot > 0:
+                                imbalance = round((bid_depth_usd - ask_depth_usd) / tot, 4)
+                            bids_raw = [
+                                {"price": float(p), "size_usd": round(float(p) * float(q), 0)}
+                                for p, q in raw_b[:5]
+                            ]
+                            asks_raw = [
+                                {"price": float(p), "size_usd": round(float(p) * float(q), 0)}
+                                for p, q in raw_a[:5]
+                            ]
+            except Exception:
+                pass
+
+        if not bids_raw or not asks_raw:
+            try:
+                inst = symbol.replace("/", "-")
+                async with httpx.AsyncClient(
+                    base_url=self.okx_base, timeout=5.0, transport=self.transport
+                ) as okx_c:
+                    r_okx_d = await okx_c.get(
+                        "/api/v5/market/books", params={"instId": inst, "sz": "20"}
+                    )
+                    if r_okx_d.status_code == 200:
+                        data = (r_okx_d.json() or {}).get("data") or []
+                        if data:
+                            raw_b = data[0].get("bids", [])
+                            raw_a = data[0].get("asks", [])
+                            if raw_b and raw_a:
+                                bid = float(raw_b[0][0])
+                                ask = float(raw_a[0][0])
+                                bid_depth_usd = sum(float(r[0]) * float(r[1]) for r in raw_b)
+                                ask_depth_usd = sum(float(r[0]) * float(r[1]) for r in raw_a)
+                                tot = bid_depth_usd + ask_depth_usd
+                                if tot > 0:
+                                    imbalance = round((bid_depth_usd - ask_depth_usd) / tot, 4)
+                                bids_raw = [
+                                    {
+                                        "price": float(r[0]),
+                                        "size_usd": round(float(r[0]) * float(r[1]), 0),
+                                    }
+                                    for r in raw_b[:5]
+                                ]
+                                asks_raw = [
+                                    {
+                                        "price": float(r[0]),
+                                        "size_usd": round(float(r[0]) * float(r[1]), 0),
+                                    }
+                                    for r in raw_a[:5]
+                                ]
+            except Exception:
+                pass
+
         last_price = bars_1h[-1].close
         if bid <= 0:
             bid = last_price

@@ -86,7 +86,8 @@ class FundamentalSentimentFeed:
                 "stablecoin_14d_change_pct": 0.0,
                 "liquidity_regime": "FLAT",
                 "fear_greed_value": 50,
-                "fear_greed_label": "Neutral",
+                "fear_greed_label": "Neutral (Cached/Fallback)",
+                "fng_is_fallback": True,
             }
 
         async with httpx.AsyncClient(
@@ -120,6 +121,7 @@ class FundamentalSentimentFeed:
             except Exception:
                 pass
 
+            fng_live = False
             try:
                 r_fng = await client.get(
                     FNG_URL,
@@ -129,11 +131,15 @@ class FundamentalSentimentFeed:
                     data_list = (r_fng.json() or {}).get("data") or []
                     if data_list and isinstance(data_list[0], dict):
                         live_ok = True
+                        fng_live = True
                         v = int(float(data_list[0].get("value", 50)))
                         fng_val = max(0, min(100, v))
                         fng_lbl = str(data_list[0].get("value_classification") or "Neutral")
             except Exception:
                 pass
+
+        if not fng_live:
+            fng_lbl = "Neutral (Cached/Fallback)"
 
         res = {
             "source": "defillama_fng" if live_ok else "offline_fallback",
@@ -143,12 +149,18 @@ class FundamentalSentimentFeed:
             "stablecoin_14d_change_pct": chg_14d if math.isfinite(chg_14d) else 0.0,
             "fear_greed_value": fng_val,
             "fear_greed_label": fng_lbl,
+            "fng_is_fallback": not fng_live,
         }
         if live_ok:
             self._cached_http = res
             self._cached_at_mono = mono_now
         elif self._cached_http is not None:
-            return dict(self._cached_http)
+            cached = dict(self._cached_http)
+            cached["fng_is_fallback"] = True
+            if "(Cached/Fallback)" not in str(cached.get("fear_greed_label", "")):
+                lbl = str(cached.get("fear_greed_label", "Neutral"))
+                cached["fear_greed_label"] = f"{lbl} (Cached/Fallback)"
+            return cached
         return res
 
     async def fetch(

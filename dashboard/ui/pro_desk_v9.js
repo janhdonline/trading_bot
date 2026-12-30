@@ -90,10 +90,15 @@
 
     const metaEl = document.getElementById('pro-desk-meta');
     if (metaEl) {
+      const mac = brief.macro_summary || {};
+      const fngNote = mac.fng_is_fallback
+        ? ' · F&G: ' + esc(mac.fear_greed_value || 50) + ' (Cached/Fallback)'
+        : (mac.fear_greed_value != null ? ' · F&G: ' + esc(mac.fear_greed_value) : '');
       metaEl.textContent =
         (brief.session_label || 'SESSION') +
         ' · Macro: ' +
         (brief.macro_stance || 'NEUTRAL') +
+        fngNote +
         ' · Risk: ' +
         fmtNum(Number(brief.recommended_risk_pct || 0.005) * 100, 2) +
         '% · ' +
@@ -194,12 +199,12 @@
           '<div class="gate-chip ' +
           (g.ok ? 'ok' : 'wait') +
           '">' +
-          '<span>' +
+          '<span class="gate-lbl">' +
           (g.ok ? 'PASS' : 'WAIT') +
           ' · ' +
           esc(g.label) +
-          '</span>' +
-          '<strong class="mono">' +
+          '</span> ' +
+          '<strong class="gate-val mono">' +
           esc(g.detail) +
           '</strong></div>'
         );
@@ -222,28 +227,28 @@
     const box = document.getElementById('weekly-audit-body');
     if (!box || !au) return;
     box.innerHTML =
-      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:12px;">' +
+      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;">' +
       '<span><strong>' +
       esc(au.status) +
       ':</strong> ' +
       esc(au.summary || '') +
-      '</span>' +
+      '</span> ' +
       '<span class="mono" style="color:var(--muted);">' +
       esc(au.timestamp_bst || '') +
       '</span></div>' +
-      '<div class="kpi-grid" style="margin-top:8px;">' +
-      '<div class="kpi"><span class="lbl">7D Closed</span><span class="val mono">' +
+      '<div class="weekly-kpi-grid">' +
+      '<div class="weekly-kpi"><span class="lbl">7D Closed</span> <span class="val mono">' +
       esc(au.closed_trades_7d) +
       ' / ' +
       esc(au.minimum_required) +
       '</span></div>' +
-      '<div class="kpi"><span class="lbl">7D Win Rate</span><span class="val mono">' +
+      '<div class="weekly-kpi"><span class="lbl">7D Win Rate</span> <span class="val mono">' +
       fmtNum(au.win_rate_pct, 1) +
       '%</span></div>' +
-      '<div class="kpi"><span class="lbl">7D Profit Factor</span><span class="val mono">' +
+      '<div class="weekly-kpi"><span class="lbl">7D Profit Factor</span> <span class="val mono">' +
       fmtNum(au.profit_factor, 2) +
       '</span></div>' +
-      '<div class="kpi"><span class="lbl">7D Net PnL</span><span class="val mono">$' +
+      '<div class="weekly-kpi"><span class="lbl">7D Net PnL</span> <span class="val mono">$' +
       fmtNum(au.net_pnl_usd, 2) +
       '</span></div>' +
       '</div>';

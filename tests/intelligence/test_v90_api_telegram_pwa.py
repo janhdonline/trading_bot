@@ -336,3 +336,35 @@ def test_v90_paper_mode_probes_live_binance_region_451(
         assert h["region_status"] == "REGION_BLOCKED_451"
         assert any(u.startswith("https://api.binance.com/api/v3/time") for u in seen_urls)
 
+
+@pytest.mark.asyncio
+async def test_v90_ws_tick_never_mixes_with_unsynced_seed_and_fng_fallback(
+    tmp_path: Path,
+) -> None:
+    from connectors.integrations_store import IntegrationsStore
+    from connectors.macro.fundamental_sentiment_feed import FundamentalSentimentFeed
+    from dashboard.api.sync_worker import LiveSyncWorker
+    from intelligence.knowledge_base import KnowledgeBase
+
+    kb = KnowledgeBase(db_path=tmp_path / "sync_guard.db")
+    ints = IntegrationsStore(config_path=tmp_path / "int.json", state_store=kb)
+    sw = LiveSyncWorker(integrations=ints, kb=kb)
+    sw.live_sync_started = True
+    seed_sui = sw.bars_by_symbol["SUI/USDT"][-1].close
+
+    # Live WS tick must NOT overwrite un-synced synthetic seed bar
+    sw.apply_live_price("SUI/USDT", 0.5443)
+    assert sw.bars_by_symbol["SUI/USDT"][-1].close == seed_sui
+
+    # Once marked synced, live tick applies normally
+    sw.synced_live_symbols.add("SUI/USDT")
+    sw.apply_live_price("SUI/USDT", 0.5443)
+    assert sw.bars_by_symbol["SUI/USDT"][-1].close == pytest.approx(0.5443)
+
+    # F&G fallback explicitly tagged (Cached/Fallback)
+    feed = FundamentalSentimentFeed()
+    res = await feed.fetch()
+    assert res["fng_is_fallback"] is True
+    assert "(Cached/Fallback)" in res["fear_greed_label"]
+
+
