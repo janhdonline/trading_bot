@@ -73,7 +73,8 @@ def md_to_book_html(md_text: str) -> str:
             while i < n and not lines[i].strip().startswith("```"):
                 code_lines.append(html.escape(lines[i]))
                 i += 1
-            body_parts.append(f"<pre class='arch-pre'><code>{chr(10).join(code_lines)}</code></pre>")
+            code_blob = chr(10).join(code_lines)
+            body_parts.append(f"<pre class='arch-pre'><code>{code_blob}</code></pre>")
             i += 1
             continue
 
@@ -83,8 +84,9 @@ def md_to_book_html(md_text: str) -> str:
             close_lists()
             alt_txt, src_rel = img_m.group(1), img_m.group(2)
             caption = alt_txt
-            if i + 1 < n and lines[i + 1].strip().startswith("*") and lines[i + 1].strip().endswith("*"):
-                caption = lines[i + 1].strip().strip("*")
+            nxt = lines[i + 1].strip() if i + 1 < n else ""
+            if nxt.startswith("*") and nxt.endswith("*"):
+                caption = nxt.strip("*")
                 i += 1
             data_uri = _embed_img(src_rel)
             cls = "fig-mobile" if "iphone" in src_rel.lower() else "fig-desktop"
@@ -124,7 +126,8 @@ def md_to_book_html(md_text: str) -> str:
             continue
 
         # Markdown Table
-        if stripped.startswith("|") and i + 1 < n and lines[i + 1].strip().startswith("|") and "---" in lines[i + 1]:
+        sep_line = lines[i + 1].strip() if i + 1 < n else ""
+        if stripped.startswith("|") and sep_line.startswith("|") and "---" in sep_line:
             close_lists()
             headers = [c.strip() for c in stripped.strip("|").split("|")]
             i += 2
@@ -411,7 +414,9 @@ def md_to_book_html(md_text: str) -> str:
       <span class="cover-badge">APEXQUANTLAB v9.2.0 FINAL · COMPLETE STUDY BOOK</span>
       <h1>ক্রিপ্টো স্পট ট্রেডিং ও<br/>ApexQuantLab v9.2.0 Final<br/>সম্পূর্ণ বাংলা স্টাডি বুক</h1>
       <p class="cover-sub">
-        একদম বিগিনার থেকে প্রো লেভেল পর্যন্ত: স্পট ট্রেডিংয়ের আসল অঙ্ক, $50 মাইক্রো-অ্যাকাউন্ট ম্যানেজমেন্ট, ৫-এজেন্ট অটোনমাস ডেস্ক, Binance রিয়েল এক্সিকিউশন সেফটি, লাইভ ড্যাশবোর্ড স্ক্রিনশট গাইড এবং ১৪ দিনের স্টাডি রোডম্যাপ।
+        একদম বিগিনার থেকে প্রো লেভেল পর্যন্ত: স্পট ট্রেডিংয়ের আসল অঙ্ক, $50 মাইক্রো-অ্যাকাউন্ট
+        ম্যানেজমেন্ট, ৫-এজেন্ট অটোনমাস ডেস্ক, Binance রিয়েল এক্সিকিউশন সেফটি,
+        লাইভ ড্যাশবোর্ড স্ক্রিনশট গাইড এবং ১৪ দিনের স্টাডি রোডম্যাপ।
       </p>
       <div class="cover-grid">
         <div class="cover-card">

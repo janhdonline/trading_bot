@@ -2128,6 +2128,23 @@ def create_app(
             )
         )
 
+    @app.post("/api/settings/llm/reset")
+    async def reset_llm_settings(
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        return llm_client.save_and_reload(
+            LLMSettings(
+                provider="google_gemini",
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                api_key="",
+                tier1_model="gemini-2.5-flash",
+                bull_model="gemini-2.5-flash",
+                bear_model="gemini-2.5-pro",
+                judge_model="gemini-2.5-pro",
+            )
+        )
+
     @app.post("/api/settings/llm/test")
     async def test_llm_settings(
         _user: str = Depends(require_auth),
@@ -2143,9 +2160,35 @@ def create_app(
         models = await llm_client.fetch_models()
         return {"models": models, "count": len(models)}
 
+    def _effective_max_live_trade_usd() -> float:
+        raw = kb.get_system_state("max_live_trade_usd")
+        if raw:
+            try:
+                return max(10.0, min(5000.0, float(raw)))
+            except ValueError:
+                pass
+        return float(os.environ.get("MAX_LIVE_TRADE_USD", "50.0"))
+
+    def _integrations_payload() -> dict[str, Any]:
+        out = integrations.get_masked()
+        live_locked, lock_reasons = _evaluate_live_lock()
+        out.update(
+            {
+                "live_locked": live_locked,
+                "live_lock_reasons": lock_reasons,
+                "pin_configured": bool(pin_guard._resolve_expected()),
+                "max_live_trade_usd": round(_effective_max_live_trade_usd(), 2),
+                "fernet_key_static": bool(
+                    (os.environ.get("SETTINGS_MASTER_KEY") or os.environ.get("FERNET_KEY") or "")
+                    .strip()
+                ),
+            }
+        )
+        return out
+
     @app.get("/api/settings/integrations")
     async def get_integrations(_user: str = Depends(require_auth)) -> dict[str, Any]:
-        return integrations.get_masked()
+        return _integrations_payload()
 
     @app.post("/api/settings/integrations")
     async def save_integrations(
@@ -2154,6 +2197,26 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         cur = integrations.settings
+        new_bn_k = bool(req.binance_api_key and "••••" not in req.binance_api_key)
+        new_bn_s = bool(req.binance_api_secret and "••••" not in req.binance_api_secret)
+        if new_bn_k or new_bn_s:
+            _, lock_reasons = _evaluate_live_lock()
+            sandbox_blocks = [
+                r
+                for r in lock_reasons
+                if r
+                in (
+                    "CLOUD_RUN_SANDBOX",
+                    "WEAK_OR_DEFAULT_PASSWORD",
+                    "ALLOW_LIVE_EXECUTION_NOT_ENABLED",
+                )
+            ]
+            if sandbox_blocks:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"LIVE_KEYS_LOCKED_SANDBOX: {', '.join(sandbox_blocks)}",
+                )
+
         b_key = (
             req.bybit_api_key
             if req.bybit_api_key and "••••" not in req.bybit_api_key
@@ -2164,22 +2227,21 @@ def create_app(
             if req.bybit_api_secret and "••••" not in req.bybit_api_secret
             else cur.bybit_api_secret
         )
-        bn_k = (
-            req.binance_api_key
-            if req.binance_api_key and "••••" not in req.binance_api_key
-            else cur.binance_api_key
-        )
-        bn_s = (
-            req.binance_api_secret
-            if req.binance_api_secret and "••••" not in req.binance_api_secret
-            else cur.binance_api_secret
-        )
+        bn_k = req.binance_api_key if new_bn_k else cur.binance_api_key
+        bn_s = req.binance_api_secret if new_bn_s else cur.binance_api_secret
         tg_tok = (
             req.telegram_bot_token
             if req.telegram_bot_token and "••••" not in req.telegram_bot_token
             else cur.telegram_bot_token
         )
-        masked = integrations.save_and_reload(
+        tg_cid = (
+            req.telegram_chat_id.strip()
+            if req.telegram_chat_id
+            and "*" not in req.telegram_chat_id
+            and "••••" not in req.telegram_chat_id
+            else cur.telegram_chat_id
+        )
+        integrations.save_and_reload(
             IntegrationSettings(
                 exchange_provider=req.exchange_provider,
                 bybit_api_key=b_key,
@@ -2187,12 +2249,44 @@ def create_app(
                 binance_api_key=bn_k,
                 binance_api_secret=bn_s,
                 telegram_bot_token=tg_tok,
-                telegram_chat_id=req.telegram_chat_id or cur.telegram_chat_id,
+                telegram_chat_id=tg_cid,
             )
         )
         live_broker.configure_credentials(*integrations.resolve_binance_credentials())
         _ensure_telegram_poller()
-        return masked
+        return _integrations_payload()
+
+    @app.post("/api/settings/integrations/clear")
+    async def clear_integrations(
+        payload: dict[str, Any] = Body(default_factory=dict),
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        target = str(payload.get("target") or "all").strip().lower()
+        if target not in ("telegram", "demo_exchange", "binance_live", "all"):
+            raise HTTPException(status_code=400, detail="Invalid clear target")
+        integrations.clear_section(target)
+        live_broker.configure_credentials(*integrations.resolve_binance_credentials())
+        _ensure_telegram_poller()
+        return _integrations_payload()
+
+    @app.post("/api/settings/safety")
+    async def save_safety_settings(
+        payload: dict[str, Any] = Body(default_factory=dict),
+        _user: str = Depends(require_auth),
+        _csrf: None = Depends(require_csrf),
+    ) -> dict[str, Any]:
+        if "max_live_trade_usd" in payload:
+            try:
+                cap = float(payload["max_live_trade_usd"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="Invalid max_live_trade_usd") from exc
+            if cap < 10.0 or cap > 5000.0:
+                raise HTTPException(
+                    status_code=400, detail="Max per-trade cap must be between $10 and $5,000"
+                )
+            kb.set_system_state("max_live_trade_usd", f"{cap:.2f}")
+        return _integrations_payload()
 
     @app.post("/api/settings/exchange/test")
     async def test_exchange(
@@ -2200,7 +2294,7 @@ def create_app(
         _csrf: None = Depends(require_csrf),
     ) -> dict[str, Any]:
         s = integrations.settings
-        if s.exchange_provider == "binance_spot":
+        if s.exchange_provider in ("binance_spot", "binance_spot_testnet"):
             return await BinanceSpotDemoExchange(api_key=s.bybit_api_key).test_connection()
         return await BybitDemoExchange(s.bybit_api_key, s.bybit_api_secret).test_connection()
 
@@ -2211,7 +2305,7 @@ def create_app(
     ) -> dict[str, Any]:
         s = integrations.settings
         return await TelegramSync(s.telegram_bot_token, s.telegram_chat_id).send_alert(
-            f"ApexQuantLab v9.0 PRO DESK Test Alert (Mode={exec_mode}, {format_bst()})"
+            f"ApexQuantLab v9.2 Final Test Alert (Mode={exec_mode}, {format_bst()})"
         )
 
     @app.post("/api/telegram/webhook")

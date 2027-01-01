@@ -10,8 +10,17 @@ from pydantic import BaseModel
 from connectors.llm.universal_llm import derive_fernet_key, mask_secret
 
 
+def mask_chat_id(chat_id: str) -> str:
+    val = (chat_id or "").strip()
+    if not val:
+        return ""
+    if len(val) <= 4:
+        return "****"
+    return f"****{val[-4:]}"
+
+
 class IntegrationSettings(BaseModel):
-    exchange_provider: str = "bybit_demo"
+    exchange_provider: str = "binance_spot_testnet"
     bybit_api_key: str = ""
     bybit_api_secret: str = ""
     binance_api_key: str = ""
@@ -68,6 +77,19 @@ class IntegrationsStore:
         self.settings = self._load()
         return self.get_masked()
 
+    def clear_section(self, target: str) -> dict[str, Any]:
+        cur = self.settings.model_copy()
+        if target in ("telegram", "all"):
+            cur.telegram_bot_token = ""
+            cur.telegram_chat_id = ""
+        if target in ("demo_exchange", "all"):
+            cur.bybit_api_key = ""
+            cur.bybit_api_secret = ""
+        if target in ("binance_live", "all"):
+            cur.binance_api_key = ""
+            cur.binance_api_secret = ""
+        return self.save_and_reload(cur)
+
     def resolve_binance_credentials(self) -> tuple[str, str]:
         import os
 
@@ -86,7 +108,7 @@ class IntegrationsStore:
             "binance_api_secret": mask_secret(bs),
             "has_binance_keys": bool(bk and bs),
             "telegram_bot_token": mask_secret(self.settings.telegram_bot_token),
-            "telegram_chat_id": self.settings.telegram_chat_id,
+            "telegram_chat_id": mask_chat_id(self.settings.telegram_chat_id),
             "has_telegram": bool(
                 self.settings.telegram_bot_token and self.settings.telegram_chat_id
             ),

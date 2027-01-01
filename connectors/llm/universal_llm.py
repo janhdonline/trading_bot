@@ -26,8 +26,12 @@ PROVIDER_PRESETS: dict[str, str] = {
 
 
 def derive_fernet_key(master_key: str | None = None) -> bytes:
-    """Resolve a 32-byte urlsafe-base64 Fernet key from SETTINGS_MASTER_KEY or PBKDF2 fallback."""
-    raw_key = (master_key or os.environ.get("SETTINGS_MASTER_KEY", "")).strip()
+    """Resolve a 32-byte urlsafe-base64 Fernet key from SETTINGS_MASTER_KEY/FERNET_KEY or PBKDF2."""
+    raw_key = (
+        master_key
+        or os.environ.get("SETTINGS_MASTER_KEY", "")
+        or os.environ.get("FERNET_KEY", "")
+    ).strip()
     if raw_key:
         raw_bytes = raw_key.encode("utf-8")
         try:

@@ -857,15 +857,96 @@
     }
     .preset-btn:hover { border-color: var(--blue); }
     .btn-simple-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="text"], input[type="password"], input[type="number"], input:not([type]) {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    input::-webkit-contacts-auto-fill-button,
+    input::-webkit-credentials-auto-fill-button {
+      visibility: hidden;
+      display: none !important;
+      pointer-events: none;
+    }
+    .pw-wrap { position: relative; display: flex; align-items: center; }
+    .pw-wrap input { padding-right: 42px; width: 100%; }
+    .pw-eye {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 3px 7px;
+      font-size: 11px;
+      cursor: pointer;
+      min-height: 26px;
+    }
+    .pw-eye:hover { color: var(--text); border-color: var(--blue); }
+    .ws-fallback-banner {
+      display: none;
+      background: rgba(245, 158, 11, 0.12);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fcd34d;
+      font-size: 12px;
+      padding: 6px 16px;
+      text-align: center;
+    }
+    .ws-fallback-banner.open { display: block; }
+    .sandbox-lock-banner {
+      display: none;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      margin: 8px 0;
+    }
+    .sandbox-lock-banner.open { display: block; }
+    .settings-subbox {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 12px;
+    }
+    .settings-subbox h4 {
+      margin: 0 0 8px 0;
+      font-size: 12.5px;
+      color: var(--text);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
     @media (max-width: 768px) {
       body {
         min-height: 100dvh;
         padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
       }
-      header { padding: 10px 12px; gap: 8px; }
-      .brand { flex-wrap: wrap; gap: 6px; }
-      .brand h1 { font-size: 16px; }
+      header { padding: 10px 14px; gap: 8px; overflow-x: hidden; }
+      .hdr-left, .hdr-right { min-width: 0; max-width: 100%; }
+      .brand { flex-wrap: wrap; gap: 6px; min-width: 0; }
+      .brand-mark { flex-shrink: 0; }
+      .brand h1 { font-size: 15px; }
       .mobile-nav button { min-height: 46px; font-size: 11px; }
+      body.compact-mob-hdr .hero-ticker,
+      body.compact-mob-hdr #acct-tag,
+      body.compact-mob-hdr #kill-tag,
+      body.compact-mob-hdr #ai-tag,
+      body.compact-mob-hdr #ws-tag,
+      body.compact-mob-hdr .heat-box,
+      body.compact-mob-hdr #btc-leader-tag,
+      body.compact-mob-hdr #cloud-mem-tag,
+      body.compact-mob-hdr #btn-focus-mode,
+      body.compact-mob-hdr #btn-sound-toggle,
+      body.compact-mob-hdr #ui-mode-toggle {
+        display: none !important;
+      }
     }
 
     /* v9.2 Phase 4: Chart Green/Red Zones, Progress Bar, Preview Modal & Emergency Stop */
@@ -979,7 +1060,7 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         </span>
         <h1>ApexQuantLab</h1>
-        <span class="tag gold">v9.0 PRO DESK</span>
+        <span class="tag gold" data-engine="v9.0 PRO DESK">V9.2 FINAL</span>
         <span id="exec-mode-tag" class="tag green">MODE: PAPER</span>
       </div>
       <div class="hero-ticker">
@@ -1004,17 +1085,20 @@
       </button>
       <span id="btc-leader-tag" class="tag blue" title="Cross-Asset BTC Macro Leader Filter">BTC: NEUTRAL</span>
       <span id="cloud-mem-tag" class="tag" title="Persistence Layer">MEM: WAL</span>
-      <span id="acct-tag" class="tag mono" title="Live Demo Equity & Daily PnL (-2.0% Auto Kill-Switch)">EQ: $10,000 | DAY: +0.00%</span>
+      <span id="acct-tag" class="tag mono" title="Live Paper Balance & Daily PnL (-2.0% Auto Safety Lock)">Balance: $50</span>
       <div class="heat-box" title="Open Demo Portfolio Heat (Hard Cap: 2.50% | Cluster Cap: 1.50%)">
         <div class="heat-top"><span>Portfolio Heat</span><span id="heat-label" class="mono">0.00% / 2.50%</span></div>
         <div class="heat-track"><div id="heat-fill" class="heat-fill" style="width:0%"></div></div>
       </div>
-      <span id="kill-tag" class="tag green">KS: ACTIVE</span>
-      <span id="ai-tag" class="tag blue">AI: QUANT+PRO</span>
-      <span id="ws-tag" class="tag">WS: REST</span>
-      <span class="sse-dot"><span id="sse-dot" class="dot"></span><span id="sse-label">SSE</span></span>
+      <span id="kill-tag" class="tag green">Safety Lock: Ready</span>
+      <span id="ai-tag" class="tag blue">AI: Quant Local ($0)</span>
+      <span id="ws-tag" class="tag">Feed: Connecting</span>
+      <span class="sse-dot"><span id="sse-dot" class="dot"></span><span id="sse-label">Data: Live</span></span>
     </div>
   </header>
+  <div id="ws-fallback-banner" class="ws-fallback-banner" role="status">
+    Feed Fallback: Bybit — Prices may slightly differ from Binance Spot.
+  </div>
 
   <nav class="top-nav" aria-label="Primary Navigation">
     <button class="active" data-tab="hub" type="button">
@@ -1555,15 +1639,60 @@
     </section>
 
     <section id="tab-settings" class="tab">
+      <div class="panel" id="safety-limits-panel" style="margin-bottom:14px;">
+        <div class="panel-hdr">
+          <span class="panel-title">Safety &amp; Trading Limits</span>
+          <span id="set-host-badge" class="tag red">Cloud Run Sandbox — Live Locked</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
+          <div class="settings-subbox" style="margin-top:0;">
+            <h4>
+              <span>Live PIN Status</span>
+              <span id="set-pin-status" class="tag">Not Set (Sandbox Locked)</span>
+            </h4>
+            <div style="font-size:11.5px;color:var(--muted);">
+              6-digit PIN is required before any real Binance order on a dedicated VPS.
+            </div>
+          </div>
+          <div class="settings-subbox" style="margin-top:0;">
+            <h4><span>Max Per-Trade Cap (USD)</span></h4>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="set-max-trade-usd" type="number" min="10" max="5000" step="5" value="50" autocomplete="off" style="max-width:110px;" />
+              <button class="btn sm" id="btn-save-safety" type="button">Save Limit</button>
+            </div>
+            <div class="status-msg" id="safety-status" style="margin-top:4px;"></div>
+          </div>
+          <div class="settings-subbox" style="margin-top:0;">
+            <h4><span>Pair Whitelist</span></h4>
+            <select id="set-pair-whitelist" aria-label="Pair Whitelist">
+              <option value="core4" selected>Core 4 (BTC, ETH, SOL, BNB)</option>
+              <option value="all10">All 10 Pairs (Pro)</option>
+            </select>
+          </div>
+          <div class="settings-subbox" style="margin-top:0;">
+            <h4><span>Paper Starting Capital</span></h4>
+            <div class="preset-row">
+              <button class="preset-btn" data-reset-cap="50" type="button">$50</button>
+              <button class="preset-btn" data-reset-cap="100" type="button">$100</button>
+              <button class="preset-btn" data-reset-cap="500" type="button">$500</button>
+              <button class="preset-btn" data-reset-cap="10000" type="button">$10,000</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="grid-cards">
         <div class="panel">
-          <div class="panel-hdr"><span class="panel-title">AI Providers (Zero-API Default · Optional Google AI Studio Free / AI Pro Credits)</span></div>
-          <div class="pro-callout">
-            <strong>Zero-API Mode Active ($0):</strong> Built-in Quant Bull/Bear Debate + 1-Tap <strong>Ask Gemini Pro</strong> work with zero paid API keys. Optional: paste a free API key from your same Google account at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> (Free Tier or your Google AI Pro $10/mo credits) for automated in-app Gemini runs.
+          <div class="panel-hdr">
+            <span class="panel-title">AI Analysis Engine</span>
+            <span class="tag blue">Zero-API Default ($0)</span>
           </div>
-          <label for="llm-provider">Provider Preset</label>
+          <div class="pro-callout">
+            <strong>Quant Local Mode ($0):</strong> Built-in quantitative analysis works with zero API keys. Optional: paste a Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> for automated in-app AI reviews.
+          </div>
+          <label for="llm-provider">AI Provider</label>
           <select id="llm-provider">
-            <option value="google_gemini" selected>Google Gemini (AI Studio Free / AI Pro Credits)</option>
+            <option value="google_gemini" selected>Google Gemini (AI Studio)</option>
             <option value="openrouter">OpenRouter</option>
             <option value="openai">OpenAI</option>
             <option value="deepseek">DeepSeek</option>
@@ -1571,17 +1700,21 @@
             <option value="custom">Custom</option>
           </select>
           <label for="llm-base-url" style="margin-top:8px;">Base URL</label>
-          <input id="llm-base-url" value="https://generativelanguage.googleapis.com/v1beta/openai" />
-          <label for="llm-api-key" style="margin-top:8px;">Optional API Key (Masked on GET: <span id="llm-key-masked" class="mono">none</span>)</label>
-          <input id="llm-api-key" type="password" placeholder="Optional: AIza... from aistudio.google.com" />
+          <input id="llm-base-url" type="text" autocomplete="off" spellcheck="false" value="https://generativelanguage.googleapis.com/v1beta/openai" />
+          <label for="llm-api-key" style="margin-top:8px;">Optional API Key (Saved: <span id="llm-key-masked" class="mono">none</span>)</label>
+          <div class="pw-wrap">
+            <input id="llm-api-key" type="password" autocomplete="off" placeholder="Optional: AIza... from aistudio.google.com" />
+            <button class="pw-eye" type="button" data-eye="llm-api-key" aria-label="Toggle API Key visibility">Show</button>
+          </div>
           <div class="two-col" style="margin-top:8px;">
-            <div><label for="llm-tier1">Tier-1 Scanner Model</label><input id="llm-tier1" value="gemini-4-hydrogen" /></div>
-            <div><label for="llm-bull">Tier-2 Bull Model</label><input id="llm-bull" value="gemini-4-hydrogen" /></div>
-            <div><label for="llm-bear">Tier-2 Bear Model</label><input id="llm-bear" value="gemini-helium" /></div>
-            <div><label for="llm-judge">Chief Risk Judge Model</label><input id="llm-judge" value="gemini-4-hydrogen" /></div>
+            <div><label for="llm-tier1">Scanner Model</label><input id="llm-tier1" type="text" autocomplete="off" value="gemini-2.5-flash" /></div>
+            <div><label for="llm-bull">Bull Case Model</label><input id="llm-bull" type="text" autocomplete="off" value="gemini-2.5-flash" /></div>
+            <div><label for="llm-bear">Bear Case Model</label><input id="llm-bear" type="text" autocomplete="off" value="gemini-2.5-pro" /></div>
+            <div><label for="llm-judge">Risk Judge Model</label><input id="llm-judge" type="text" autocomplete="off" value="gemini-2.5-pro" /></div>
           </div>
           <div class="btn-row" style="margin-top:12px;">
-            <button class="btn" id="btn-save-llm" type="button">Save &amp; Hot-Reload</button>
+            <button class="btn" id="btn-save-llm" type="button">Save AI Settings</button>
+            <button class="btn ghost" id="btn-reset-llm" type="button">Reset to Zero-API Default</button>
             <button class="btn ghost" id="btn-fetch-models" type="button">Fetch Models</button>
             <button class="btn ghost" id="btn-test-llm" type="button">Test Connection</button>
           </div>
@@ -1590,29 +1723,86 @@
         </div>
 
         <div class="panel">
-          <div class="panel-hdr"><span class="panel-title">Exchange &amp; Telegram Sync (Cloud-Persistent Fernet · Hot-Reload Poller)</span></div>
-          <label for="exchange-provider">Demo Exchange Provider</label>
-          <select id="exchange-provider">
-            <option value="bybit_demo">Bybit V5 Demo (enable_demo_trading)</option>
-            <option value="binance_spot">Binance Spot Demo / Testnet</option>
-          </select>
-          <label for="bybit-key" style="margin-top:8px;">Demo API Key (Saved: <span id="ex-key-masked" class="mono">none</span>)</label>
-          <input id="bybit-key" type="password" placeholder="Demo API Key (No Withdrawals)" />
-          <label for="bybit-secret" style="margin-top:8px;">Demo API Secret</label>
-          <input id="bybit-secret" type="password" placeholder="Demo API Secret" />
-          <label for="bn-key" style="margin-top:10px;">Binance Spot API Key (Saved: <span id="bn-key-masked" class="mono">none</span>)</label>
-          <input id="bn-key" type="password" placeholder="Binance Spot API Key" />
-          <label for="bn-secret" style="margin-top:8px;">Binance Spot API Secret</label>
-          <input id="bn-secret" type="password" placeholder="Binance Spot API Secret" />
-          <div style="font-size:11px;color:#fbbf24;margin-top:4px;">Spot Trading ONLY &middot; Withdrawals Disabled &middot; Fixed IP Recommended</div>
-          <label for="tg-token" style="margin-top:8px;">Telegram Bot Token (Saved: <span id="tg-tok-masked" class="mono">none</span>)</label>
-          <input id="tg-token" type="password" placeholder="123456:ABC..." />
-          <label for="tg-chat-id" style="margin-top:8px;">Telegram Chat ID</label>
-          <input id="tg-chat-id" placeholder="Chat ID" />
+          <div class="panel-hdr">
+            <span class="panel-title">
+              Exchange &amp; Telegram Connections
+              <button class="help-q" type="button" data-help="Saved keys are encrypted before storage and hidden when loaded. Telegram commands stay active automatically after saving.">?</button>
+            </span>
+          </div>
+
+          <div class="settings-subbox" style="margin-top:0;">
+            <h4>
+              <span>1. Demo / Testnet Keys (<code>testnet.binance.vision</code>)</span>
+              <span class="tag blue">Practice Safe</span>
+            </h4>
+            <label for="exchange-provider">Demo Exchange Provider</label>
+            <select id="exchange-provider">
+              <option value="binance_spot_testnet" selected>Binance Spot Testnet (Recommended)</option>
+              <option value="bybit_demo">Bybit V5 Demo</option>
+            </select>
+            <label for="bybit-key" style="margin-top:8px;">Testnet / Demo API Key (Saved: <span id="ex-key-masked" class="mono">none</span>)</label>
+            <div class="pw-wrap">
+              <input id="bybit-key" type="password" autocomplete="off" placeholder="Testnet API Key (No real funds)" />
+              <button class="pw-eye" type="button" data-eye="bybit-key" aria-label="Toggle Demo Key visibility">Show</button>
+            </div>
+            <label for="bybit-secret" style="margin-top:8px;">Testnet / Demo API Secret</label>
+            <div class="pw-wrap">
+              <input id="bybit-secret" type="password" autocomplete="off" placeholder="Testnet API Secret" />
+              <button class="pw-eye" type="button" data-eye="bybit-secret" aria-label="Toggle Demo Secret visibility">Show</button>
+            </div>
+            <div class="btn-row" style="margin-top:10px;">
+              <button class="btn ghost sm" id="btn-test-ex" type="button">Test Exchange Sync</button>
+              <button class="btn ghost sm" id="btn-clear-demo" type="button">Clear / Disconnect</button>
+            </div>
+          </div>
+
+          <div class="settings-subbox">
+            <h4>
+              <span>2. Live Binance Spot Keys (<code>api.binance.com</code>)</span>
+              <span id="live-keys-status-tag" class="tag red">Sandbox Locked</span>
+            </h4>
+            <div id="live-keys-sandbox-banner" class="sandbox-lock-banner open" role="alert">
+              Public Sandbox — Live Binance Spot API keys are locked here. Use a Dedicated VPS + Strong Password.
+            </div>
+            <label for="bn-key" style="margin-top:6px;">Live Binance Spot API Key (Saved: <span id="bn-key-masked" class="mono">none</span>)</label>
+            <div class="pw-wrap">
+              <input id="bn-key" type="password" autocomplete="off" placeholder="Locked on Public Sandbox" disabled />
+              <button class="pw-eye" type="button" data-eye="bn-key" aria-label="Toggle Live Key visibility">Show</button>
+            </div>
+            <label for="bn-secret" style="margin-top:8px;">Live Binance Spot API Secret</label>
+            <div class="pw-wrap">
+              <input id="bn-secret" type="password" autocomplete="off" placeholder="Locked on Public Sandbox" disabled />
+              <button class="pw-eye" type="button" data-eye="bn-secret" aria-label="Toggle Live Secret visibility">Show</button>
+            </div>
+            <div style="font-size:11px;color:#fbbf24;margin-top:6px;">Spot Trading ONLY &middot; Withdrawals Disabled &middot; Dedicated VPS Static IP Recommended</div>
+            <div class="btn-row" style="margin-top:8px;">
+              <button class="btn ghost sm" id="btn-clear-live" type="button">Clear / Disconnect</button>
+            </div>
+          </div>
+
+          <div class="settings-subbox">
+            <h4>
+              <span>3. Telegram Co-Pilot Alerts &amp; Commands</span>
+              <span id="tg-conn-tag" class="tag">Not Connected</span>
+            </h4>
+            <label for="tg-token">Telegram Bot Token (Saved: <span id="tg-tok-masked" class="mono">none</span>)</label>
+            <div class="pw-wrap">
+              <input id="tg-token" type="password" autocomplete="off" placeholder="123456:ABC..." />
+              <button class="pw-eye" type="button" data-eye="tg-token" aria-label="Toggle Bot Token visibility">Show</button>
+            </div>
+            <label for="tg-chat-id" style="margin-top:8px;">Telegram Chat ID (Saved: <span id="tg-chat-masked" class="mono">none</span>)</label>
+            <div class="pw-wrap">
+              <input id="tg-chat-id" type="password" autocomplete="off" placeholder="Enter numeric Chat ID to update" />
+              <button class="pw-eye" type="button" data-eye="tg-chat-id" aria-label="Toggle Chat ID visibility">Show</button>
+            </div>
+            <div class="btn-row" style="margin-top:10px;">
+              <button class="btn ghost sm" id="btn-test-tg" type="button">Send Test Alert</button>
+              <button class="btn ghost sm" id="btn-clear-tg" type="button">Clear / Disconnect</button>
+            </div>
+          </div>
+
           <div class="btn-row" style="margin-top:12px;">
-            <button class="btn" id="btn-save-int" type="button">Save Integrations</button>
-            <button class="btn ghost" id="btn-test-ex" type="button">Test Sync</button>
-            <button class="btn ghost" id="btn-test-tg" type="button">Send Test Alert</button>
+            <button class="btn" id="btn-save-int" type="button">Save Connections</button>
           </div>
           <div class="status-msg" id="int-status"></div>
         </div>
@@ -1843,6 +2033,7 @@
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
       const target = document.getElementById('tab-' + tabId);
       if (target) target.classList.add('active');
+      document.body.classList.toggle('compact-mob-hdr', tabId !== 'hub');
     }
     document.querySelectorAll('nav button[data-tab]').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -1857,7 +2048,7 @@
       custom: '',
     };
     const MODEL_PRESETS = {
-      google_gemini: ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-helium', 'gemini-4-hydrogen'],
+      google_gemini: ['gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-pro'],
       openrouter: ['openai/gpt-4o-mini', 'openai/gpt-4o-mini', 'deepseek/deepseek-chat', 'openai/gpt-4o-mini'],
       openai: ['gpt-4o-mini', 'gpt-4o-mini', 'gpt-4o-mini', 'gpt-4o-mini'],
       deepseek: ['deepseek-chat', 'deepseek-chat', 'deepseek-chat', 'deepseek-chat'],
@@ -2498,7 +2689,7 @@
       const acc = st.account || { current_equity_usd: 10000, daily_pnl_pct: 0 };
       const dp = Number(acc.daily_pnl_pct || 0);
       const acctEl = document.getElementById('acct-tag');
-      acctEl.textContent = `EQ: $${Number(acc.current_equity_usd || 10000).toLocaleString()} | DAY: ${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%`;
+      acctEl.textContent = `Balance: $${Number(acc.current_equity_usd || 50).toLocaleString()} (${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%)`;
       acctEl.className = 'tag mono ' + (dp <= -1.5 ? 'red' : (dp > 0 ? 'green' : ''));
 
       const heat = Number(st.portfolio_heat_pct || 0) * 100;
@@ -2510,16 +2701,19 @@
       hf.style.background = heatPct >= 80 ? 'var(--red)' : (heatPct >= 50 ? 'var(--gold)' : 'var(--green)');
 
       const ksTag = document.getElementById('kill-tag');
-      ksTag.textContent = 'KS: ' + st.kill_switch;
+      ksTag.textContent = st.kill_switch === 'ACTIVE' ? 'Safety Lock: Ready' : 'Safety Lock: STOPPED';
       ksTag.className = 'tag ' + (st.kill_switch === 'ACTIVE' ? 'green' : 'red');
       const aiTag = document.getElementById('ai-tag');
       const isGeminiLive = st.ai_mode === 'GEMINI_API' || st.ai_status === 'ACTIVE';
-      aiTag.textContent = isGeminiLive ? 'AI: GEMINI LIVE' : 'AI: QUANT+PRO';
+      aiTag.textContent = isGeminiLive ? 'AI: Gemini API' : 'AI: Quant Local ($0)';
       aiTag.className = 'tag ' + (isGeminiLive ? 'green' : 'blue');
       const wsTag = document.getElementById('ws-tag');
-      const wsLbl = st.ws_connected ? (st.ws_source === 'bybit_ws' ? 'WS: BYBIT' : 'WS: LIVE') : 'WS: REST';
+      const isBybitFallback = Boolean(st.ws_connected && st.ws_source === 'bybit_ws');
+      const wsLbl = st.ws_connected ? (isBybitFallback ? 'Feed: Bybit Fallback' : 'Feed: Binance Live') : 'Feed: REST';
       wsTag.textContent = wsLbl;
-      wsTag.className = 'tag ' + (st.ws_connected ? 'green' : '');
+      wsTag.className = 'tag ' + (st.ws_connected ? (isBybitFallback ? 'gold' : 'green') : '');
+      const wsFb = document.getElementById('ws-fallback-banner');
+      if (wsFb) wsFb.classList.toggle('open', isBybitFallback);
 
       document.querySelectorAll('#tf-group .seg-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.tf === st.timeframe);
@@ -2879,17 +3073,23 @@
       // Tab 4: Settings hydration
       if (!settingsHydrated && st.llm_settings && st.integrations) {
         settingsHydrated = true;
-        document.getElementById('llm-provider').value = st.llm_settings.provider || 'google_gemini';
-        document.getElementById('llm-base-url').value = st.llm_settings.base_url || 'https://generativelanguage.googleapis.com/v1beta/openai';
-        document.getElementById('llm-tier1').value = st.llm_settings.tier1_model || 'gemini-4-hydrogen';
-        document.getElementById('llm-bull').value = st.llm_settings.bull_model || 'gemini-4-hydrogen';
-        document.getElementById('llm-bear').value = st.llm_settings.bear_model || 'gemini-helium';
-        document.getElementById('llm-judge').value = st.llm_settings.judge_model || 'gemini-4-hydrogen';
-        document.getElementById('llm-key-masked').textContent = st.llm_settings.api_key || 'none';
-        document.getElementById('exchange-provider').value = st.integrations.exchange_provider || 'bybit_demo';
-        document.getElementById('ex-key-masked').textContent = st.integrations.bybit_api_key || 'none';
-        document.getElementById('tg-tok-masked').textContent = st.integrations.telegram_bot_token || 'none';
-        document.getElementById('tg-chat-id').value = st.integrations.telegram_chat_id || '';
+        const llm = st.llm_settings;
+        const legacyMap = { 'gemini-4-hydrogen': 'gemini-2.5-flash', 'gemini-helium': 'gemini-2.5-pro' };
+        const normModel = (m, fb) => (!llm.api_key && legacyMap[m]) ? legacyMap[m] : (m || fb);
+        document.getElementById('llm-provider').value = llm.provider || 'google_gemini';
+        document.getElementById('llm-base-url').value = llm.base_url || 'https://generativelanguage.googleapis.com/v1beta/openai';
+        document.getElementById('llm-tier1').value = normModel(llm.tier1_model, 'gemini-2.5-flash');
+        document.getElementById('llm-bull').value = normModel(llm.bull_model, 'gemini-2.5-flash');
+        document.getElementById('llm-bear').value = normModel(llm.bear_model, 'gemini-2.5-pro');
+        document.getElementById('llm-judge').value = normModel(llm.judge_model, 'gemini-2.5-pro');
+        document.getElementById('llm-key-masked').textContent = llm.api_key || 'none';
+        if (typeof window.applyIntegrationsUI === 'function') {
+          window.applyIntegrationsUI(st.integrations);
+        }
+        fetch('/api/settings/integrations', { credentials: 'same-origin' })
+          .then(r => r.ok ? r.json() : null)
+          .then(d => { if (d && typeof window.applyIntegrationsUI === 'function') window.applyIntegrationsUI(d); })
+          .catch(() => {});
       }
 
       // Tab 5: Cross-Pair 72h Correlation Guard + Closed Paper Analytics + Journal
@@ -3281,6 +3481,98 @@
       document.getElementById('hub-status').textContent = r.ok ? 'Kill-switch cleared' : 'Type exact RESUME to unlock';
       await refreshState();
     };
+    window.applyIntegrationsUI = function (d) {
+      if (!d) return;
+      const provSel = document.getElementById('exchange-provider');
+      if (provSel && d.exchange_provider) {
+        const val = d.exchange_provider === 'binance_spot' ? 'binance_spot_testnet' : d.exchange_provider;
+        if ([...provSel.options].some(o => o.value === val)) provSel.value = val;
+      }
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt('ex-key-masked', d.bybit_api_key || 'none');
+      setTxt('bn-key-masked', d.binance_api_key || 'none');
+      setTxt('tg-tok-masked', d.telegram_bot_token || 'none');
+      setTxt('tg-chat-masked', d.telegram_chat_id || 'none');
+      const tgTag = document.getElementById('tg-conn-tag');
+      if (tgTag) {
+        tgTag.textContent = d.has_telegram ? 'Connected' : 'Not Connected';
+        tgTag.className = 'tag ' + (d.has_telegram ? 'green' : '');
+      }
+      if (typeof d.live_locked === 'boolean') {
+        const locked = d.live_locked;
+        const hostBadge = document.getElementById('set-host-badge');
+        if (hostBadge) {
+          hostBadge.textContent = locked ? 'Cloud Run Sandbox — Live Locked' : 'Hardened Host (Ready)';
+          hostBadge.className = 'tag ' + (locked ? 'red' : 'green');
+        }
+        const pinEl = document.getElementById('set-pin-status');
+        if (pinEl) {
+          pinEl.textContent = d.pin_configured ? 'Configured' : (locked ? 'Not Set (Sandbox Locked)' : 'Not Set');
+          pinEl.className = 'tag ' + (d.pin_configured ? 'green' : 'gold');
+        }
+        const ban = document.getElementById('live-keys-sandbox-banner');
+        if (ban) ban.classList.toggle('open', locked);
+        const lkTag = document.getElementById('live-keys-status-tag');
+        if (lkTag) {
+          lkTag.textContent = locked ? 'Sandbox Locked' : 'VPS Unlocked';
+          lkTag.className = 'tag ' + (locked ? 'red' : 'green');
+        }
+        ['bn-key', 'bn-secret'].forEach(id => {
+          const inp = document.getElementById(id);
+          if (inp) {
+            inp.disabled = locked;
+            inp.placeholder = locked ? 'Locked on Public Sandbox' : 'Live Binance Spot Credential';
+          }
+        });
+      }
+      if (d.max_live_trade_usd != null) {
+        const capInp = document.getElementById('set-max-trade-usd');
+        if (capInp) capInp.value = String(d.max_live_trade_usd);
+      }
+    };
+
+    document.querySelectorAll('.pw-eye').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById(btn.getAttribute('data-eye'));
+        if (!inp) return;
+        const isPw = inp.type === 'password';
+        inp.type = isPw ? 'text' : 'password';
+        btn.textContent = isPw ? 'Hide' : 'Show';
+      });
+    });
+
+    const wlSel = document.getElementById('set-pair-whitelist');
+    if (wlSel) {
+      wlSel.addEventListener('change', () => {
+        const core4Tog = document.getElementById('tog-core4-whitelist');
+        if (core4Tog) {
+          core4Tog.checked = wlSel.value === 'core4';
+          core4Tog.dispatchEvent(new Event('change'));
+        }
+      });
+    }
+
+    const btnSaveSafety = document.getElementById('btn-save-safety');
+    if (btnSaveSafety) {
+      btnSaveSafety.onclick = async () => {
+        const capVal = Number(document.getElementById('set-max-trade-usd').value || 50);
+        const r = await fetch('/api/settings/safety', {
+          method: 'POST',
+          headers: headersJson,
+          credentials: 'same-origin',
+          body: JSON.stringify({ max_live_trade_usd: capVal }),
+        });
+        const d = await r.json().catch(() => ({}));
+        const stEl = document.getElementById('safety-status');
+        if (r.ok) {
+          window.applyIntegrationsUI(d);
+          if (stEl) stEl.textContent = `Saved max per-trade cap: $${d.max_live_trade_usd}`;
+        } else if (stEl) {
+          stEl.textContent = d.detail || 'Could not save cap';
+        }
+      };
+    }
+
     document.getElementById('btn-save-llm').onclick = async () => {
       const payload = {
         provider: document.getElementById('llm-provider').value,
@@ -3294,9 +3586,29 @@
       const r = await fetch('/api/settings/llm', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify(payload) });
       const d = await r.json();
       document.getElementById('llm-key-masked').textContent = d.api_key || 'none';
-      document.getElementById('llm-status').textContent = 'Saved encrypted key: ' + (d.api_key || 'none') + ' (' + d.status + ')';
+      document.getElementById('llm-api-key').value = '';
+      document.getElementById('llm-status').textContent = 'Saved AI settings (' + d.status + ')';
       await refreshState();
     };
+    const btnResetLlm = document.getElementById('btn-reset-llm');
+    if (btnResetLlm) {
+      btnResetLlm.onclick = async () => {
+        const r = await fetch('/api/settings/llm/reset', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
+        const d = await r.json().catch(() => ({}));
+        if (r.ok) {
+          document.getElementById('llm-provider').value = d.provider || 'google_gemini';
+          document.getElementById('llm-base-url').value = d.base_url || 'https://generativelanguage.googleapis.com/v1beta/openai';
+          document.getElementById('llm-tier1').value = d.tier1_model || 'gemini-2.5-flash';
+          document.getElementById('llm-bull').value = d.bull_model || 'gemini-2.5-flash';
+          document.getElementById('llm-bear').value = d.bear_model || 'gemini-2.5-pro';
+          document.getElementById('llm-judge').value = d.judge_model || 'gemini-2.5-pro';
+          document.getElementById('llm-api-key').value = '';
+          document.getElementById('llm-key-masked').textContent = 'none';
+          document.getElementById('llm-status').textContent = 'Reset to Quant Local ($0) Zero-API default.';
+          await refreshState();
+        }
+      };
+    }
     document.getElementById('btn-fetch-models').onclick = async () => {
       const r = await fetch('/api/settings/llm/models', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       const d = await r.json();
@@ -3309,23 +3621,56 @@
       document.getElementById('llm-status').textContent = d.ok ? 'Connected (' + d.latency_ms + 'ms)' : (d.error || d.status);
     };
     document.getElementById('btn-save-int').onclick = async () => {
+      const bnKeyEl = document.getElementById('bn-key');
+      const bnSecEl = document.getElementById('bn-secret');
       const payload = {
         exchange_provider: document.getElementById('exchange-provider').value,
         bybit_api_key: document.getElementById('bybit-key').value,
         bybit_api_secret: document.getElementById('bybit-secret').value,
+        binance_api_key: (bnKeyEl && !bnKeyEl.disabled) ? bnKeyEl.value : '',
+        binance_api_secret: (bnSecEl && !bnSecEl.disabled) ? bnSecEl.value : '',
         telegram_bot_token: document.getElementById('tg-token').value,
         telegram_chat_id: document.getElementById('tg-chat-id').value,
       };
       const r = await fetch('/api/settings/integrations', { method: 'POST', headers: headersJson, credentials: 'same-origin', body: JSON.stringify(payload) });
-      const d = await r.json();
-      document.getElementById('ex-key-masked').textContent = d.bybit_api_key || 'none';
-      document.getElementById('tg-tok-masked').textContent = d.telegram_bot_token || 'none';
-      document.getElementById('int-status').textContent = 'Saved ' + d.exchange_provider + '=' + (d.bybit_api_key || 'none');
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        document.getElementById('int-status').textContent = d.detail || `Error HTTP ${r.status}`;
+        return;
+      }
+      window.applyIntegrationsUI(d);
+      ['bybit-key', 'bybit-secret', 'bn-key', 'bn-secret', 'tg-token', 'tg-chat-id'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      document.getElementById('int-status').textContent = 'Connections saved securely (' + d.exchange_provider + ').';
     };
+    async function clearIntTarget(target, label) {
+      const r = await fetch('/api/settings/integrations/clear', {
+        method: 'POST',
+        headers: headersJson,
+        credentials: 'same-origin',
+        body: JSON.stringify({ target }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        window.applyIntegrationsUI(d);
+        document.getElementById('int-status').textContent = label + ' disconnected and cleared.';
+      } else {
+        document.getElementById('int-status').textContent = d.detail || 'Could not clear settings.';
+      }
+    }
+    const btnClrDemo = document.getElementById('btn-clear-demo');
+    if (btnClrDemo) btnClrDemo.onclick = () => clearIntTarget('demo_exchange', 'Demo/Testnet keys');
+    const btnClrLive = document.getElementById('btn-clear-live');
+    if (btnClrLive) btnClrLive.onclick = () => clearIntTarget('binance_live', 'Live Binance keys');
+    const btnClrTg = document.getElementById('btn-clear-tg');
+    if (btnClrTg) btnClrTg.onclick = () => clearIntTarget('telegram', 'Telegram');
+
     document.getElementById('btn-test-ex').onclick = async () => {
       const r = await fetch('/api/settings/exchange/test', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
       const d = await r.json();
-      document.getElementById('int-status').textContent = d.ok ? 'Exchange Demo Sync OK' : (d.error || 'Exchange offline');
+      document.getElementById('int-status').textContent = d.ok ? 'Exchange Sync OK' : (d.error || 'Exchange offline');
     };
     document.getElementById('btn-test-tg').onclick = async () => {
       const r = await fetch('/api/settings/telegram/test', { method: 'POST', headers: headersJson, credentials: 'same-origin' });
@@ -3506,8 +3851,11 @@
       }
       if (typeof msg.ws_connected === 'boolean') {
         const wt = document.getElementById('ws-tag');
-        wt.textContent = msg.ws_connected ? (msg.ws_source === 'bybit_ws' ? 'WS: BYBIT' : 'WS: LIVE') : 'WS: REST';
-        wt.className = 'tag ' + (msg.ws_connected ? 'green' : '');
+        const isByb = Boolean(msg.ws_connected && msg.ws_source === 'bybit_ws');
+        wt.textContent = msg.ws_connected ? (isByb ? 'Feed: Bybit Fallback' : 'Feed: Binance Live') : 'Feed: REST';
+        wt.className = 'tag ' + (msg.ws_connected ? (isByb ? 'gold' : 'green') : '');
+        const fb = document.getElementById('ws-fallback-banner');
+        if (fb) fb.classList.toggle('open', isByb);
       }
       if (msg.data_freshness) {
         const df = msg.data_freshness;
@@ -3575,7 +3923,7 @@
         sseSource = new EventSource('/api/stream', { withCredentials: true });
         sseSource.onopen = () => {
           document.getElementById('sse-dot').className = 'dot live';
-          document.getElementById('sse-label').textContent = 'LIVE';
+          document.getElementById('sse-label').textContent = 'Data: Live';
         };
         sseSource.onmessage = (ev) => {
           try {
@@ -3585,7 +3933,7 @@
         };
         sseSource.onerror = () => {
           document.getElementById('sse-dot').className = 'dot';
-          document.getElementById('sse-label').textContent = 'RETRY';
+          document.getElementById('sse-label').textContent = 'Data: Retrying';
         };
       } catch (_) {}
     }
